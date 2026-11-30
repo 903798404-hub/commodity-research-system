@@ -16,6 +16,18 @@ from agri_research_agent.sugar_positions.model import COFCO_HISTORY_RECORD, COFC
 
 
 def collect_bundle(baseline, work, *, markets, today=None, cftc_annual=False, stock_source=None, incremental=False):
+    bundle, attempts, _ = _collect_positions(baseline, work, markets=markets, today=today,
+        cftc_annual=cftc_annual, stock_source=stock_source, incremental=incremental)
+    return bundle, attempts
+
+
+def collect_increment(baseline, work, *, markets, today=None, cftc_annual=False, stock_source=None):
+    """Return a sparse increment, source attempts, and its validated observations."""
+    return _collect_positions(baseline, work, markets=markets, today=today,
+        cftc_annual=cftc_annual, stock_source=stock_source, incremental=True)
+
+
+def _collect_positions(baseline, work, *, markets, today, cftc_annual, stock_source, incremental):
     today = today or date.today()
     delivery.require(markets in {"domestic", "foreign"}, "scheduled positions market scope invalid")
     builder = codec.IncrementBuilder(baseline, delivery.ROOT) if incremental else None
@@ -83,7 +95,7 @@ def collect_bundle(baseline, work, *, markets, today=None, cftc_annual=False, st
     if incremental:
         document, semantic = builder.finish(delivery.ROOT)
         (work / "increment-observations.json").write_bytes(delivery.canonical_json_bytes(semantic))
-        return document, attempts
+        return document, attempts, semantic
     bundle.mkdir()
     manifest = {"schema_version": "commodity-positions-bundle/1", "domains": {}, "files": {}}
     for domain in codec.DOMAINS:
@@ -109,7 +121,7 @@ def collect_bundle(baseline, work, *, markets, today=None, cftc_annual=False, st
             untouched = "foreign" if markets == "domestic" else "domestic"
             delivery.require(current[domain][untouched] == snapshots[domain][untouched],
                              "unselected positions market changed")
-    return bundle, attempts
+    return bundle, attempts, semantic
 
 
 def collect_dce(source, snapshots, store, today, *, publish_rows=publish, incremental=False):

@@ -246,9 +246,13 @@ def test_network_worker_builds_domain_package_after_collection(monkeypatch,tmp_p
     for relative in (host.POSITIONS_STABLE,host.EXPORTS_STABLE,host.EXPORTS_SOURCES):
         p=baseline/relative; p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(previous))
     candidate=tmp_path/'weekly.json';candidate.write_text(json.dumps({'candidate':'collected'}))
-    monkeypatch.setattr(positions_scheduled_collection,'collect_bundle',lambda *a,**k:({'objects':{},'updates':{}},[]))
-    monkeypatch.setattr(positions_codec,'resolve_increment',lambda *a:{'candidate':'collected'})
-    monkeypatch.setattr(positions_codec,'observations',lambda *a:{'business_changed':False})
+    observations={'business_changed':False,'record_count':12}
+    monkeypatch.setattr(positions_scheduled_collection,'collect_increment',
+        lambda *a,**k:({'objects':{},'updates':{}},[],observations))
+    def repeat_archive_replay(*args):
+        pytest.fail('packaging repeated positions history replay')
+    monkeypatch.setattr(positions_codec,'resolve_increment',repeat_archive_replay)
+    monkeypatch.setattr(positions_codec,'observations',repeat_archive_replay)
     monkeypatch.setattr(production_data_delta_exports,'_collect',lambda *a:(candidate,{'source':'verified'}))
     monkeypatch.setattr(exports_codec,'observations',lambda *a:{'business_changed':False})
     monkeypatch.setattr(exports_increment,'build',lambda *a:({'updates':[]},{'sources':[]}))
@@ -261,6 +265,8 @@ def test_network_worker_builds_domain_package_after_collection(monkeypatch,tmp_p
     assert len(calls)==1 and calls[0][0]==job
     assert set(calls[0][1])==({'positions_archive.json'} if job.startswith('positions_') else {'weekly.json','source_evidence.json'})
     assert result['observations']['business_changed'] is False
+    if job.startswith('positions_'):
+        assert calls[0][2] == result['observations'] == observations
 
 
 def test_crop_worker_stages_approved_display_definition_before_pipeline(monkeypatch,tmp_path):

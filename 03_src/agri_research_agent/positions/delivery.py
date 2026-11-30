@@ -96,17 +96,21 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def encode(files):
+def _check_file_limits(files):
     require(0 < len(files) <= MAX_FILES, "positions file count bound exceeded")
     total = 0
-    result = {}
     for name, raw in files.items():
         relative(name)
         require(type(raw) is bytes and 0 < len(raw) <= MAX_FILE, "positions file size bound exceeded")
         total += len(raw)
         require(total <= MAX_TOTAL, "positions total size bound exceeded")
-        result[name] = {"sha256": digest(raw), "size_bytes": len(raw),
-                        "bytes_base64": base64.b64encode(raw).decode("ascii")}
+
+
+def encode(files):
+    _check_file_limits(files)
+    result = {name: {"sha256": digest(raw), "size_bytes": len(raw),
+                     "bytes_base64": base64.b64encode(raw).decode("ascii")}
+              for name, raw in files.items()}
     return {"schema_version": SCHEMA, "files": result}
 
 
@@ -277,15 +281,19 @@ def _groups(rows, kind):
 
 
 def validate_archive(archive, project_root):
+    files = decode(archive)
+    return _validate_archive_files(files, project_root, DOMAINS), files
+
+
+def _validate_archive_files(files, project_root, domains):
     from agri_research_agent.positions.workspace import validate_domain
     from agri_research_agent.oilseed_positions.model import config
     from agri_research_agent.sugar_positions.storage import DOMESTIC_KEY, FOREIGN_KEY
     from agri_research_agent.sugar_positions.model import unique_rows
-    files = decode(archive)
-    require(all(domain + "/current.json" in files for domain in DOMAINS), "positions archive missing board")
+    require(all(domain + "/current.json" in files for domain in domains), "positions archive missing board")
     spec = config(project_root)
     expected, snapshots = set(), {}
-    for domain in DOMAINS:
+    for domain in domains:
         prefix = domain + "/"
         pointer = exact(strict_json(files[prefix + "current.json"]), ("release_id", "manifest_sha256"), "pointer")
         release = pointer["release_id"]
@@ -338,7 +346,7 @@ def validate_archive(archive, project_root):
             expected.add(attempt)
         snapshots[domain] = snapshot
     require(set(files) == expected, "positions archive contains unexpected files")
-    return snapshots, files
+    return snapshots
 
 
 def observations(candidate, baseline, project_root):
@@ -346,10 +354,23 @@ def observations(candidate, baseline, project_root):
     # while the second independently validated snapshot is being reconstructed.
     snapshots = validate_archive(candidate, project_root)[0]
     previous = (snapshots if candidate is baseline else validate_archive(baseline, project_root)[0]) if baseline is not None else {}
+    return _snapshot_observations(snapshots, previous)
+
+
+def _snapshot_observations(snapshots, previous):
     added, revised, total, dates = [], [], 0, {}
     for domain, snapshot in snapshots.items():
         for kind in ("foreign", "domestic"):
-            current = _groups(snapshot[kind], kind)
+            rows = snapshot[kind]
+            total += len(rows)
+            if previous.get(domain) is snapshot:
+                # This board is the same verified snapshot on both sides.
+                for row in rows:
+                    part = _part(row, kind)
+                    series = "/".join((domain, kind, *part[:-1]))
+                    dates[series] = max(dates.get(series, ""), part[-1])
+                continue
+            current = _groups(rows, kind)
             old = _groups(previous[domain][kind], kind) if previous else {}
             require(not set(old) - set(current), "positions candidate drops historical report partitions")
             for part, values in current.items():
@@ -360,7 +381,6 @@ def observations(candidate, baseline, project_root):
                     revised.append(label)
                 series = "/".join((domain, kind, *part[:-1]))
                 dates[series] = max(dates.get(series, ""), part[-1])
-            total += len(snapshot[kind])
     return {"record_count": total, "latest_dates": dict(sorted(dates.items())),
             "added_partitions": sorted(added), "revised_partitions": sorted(revised),
             "business_changed": bool(added or revised)}
@@ -457,6 +477,11 @@ def resolve_increment(document, baseline):
     """
     if document.get("schema_version") == SCHEMA:
         return document
+    files = _resolve_increment_files(document, baseline)
+    return baseline if files is None else encode(files)
+
+
+def _resolve_increment_files(document, baseline, *, validated_snapshots=None):
     exact(document, ("schema_version", "baseline_sha256", "updates", "objects"), "positions increment")
     require(document["schema_version"] == INCREMENT_SCHEMA and baseline is not None,
             "positions increment requires a baseline")
@@ -466,9 +491,7 @@ def resolve_increment(document, baseline):
     require(type(objects) is dict and len(objects) <= MAX_FILES, "positions increment objects invalid")
     if not updates:
         require(not objects, "positions increment contains unused objects")
-        # The exact same pinned document still receives full source replay in
-        # observations; it need not be decoded/encoded/copied as a second archive.
-        return baseline
+        return None
     decoded, total = {}, 0
     for sha, entry in objects.items():
         require(type(sha) is str and SHA.fullmatch(sha), "positions increment object key invalid")
@@ -478,7 +501,10 @@ def resolve_increment(document, baseline):
         decoded[sha] = raw
         total += len(raw)
         require(total <= MAX_TOTAL, "positions increment total size bound exceeded")
-    snapshots, previous_files = archive_snapshots(baseline)
+    if validated_snapshots is None:
+        snapshots, previous_files = archive_snapshots(baseline)
+    else:
+        snapshots, previous_files = validated_snapshots, decode(baseline)
     retained_objects = {digest(raw): raw for name, raw in previous_files.items() if "/raw/" in name}
     files, used = dict(previous_files), set()
     for domain, update in updates.items():
@@ -517,7 +543,7 @@ def resolve_increment(document, baseline):
         files[base + "manifest.json"] = manifest
         files[prefix + "current.json"] = canonical(dict(release_id=release, manifest_sha256=digest(manifest)))
     require(used == set(objects), "positions increment contains unused objects")
-    return encode(files)
+    return files
 
 
 class IncrementBuilder:
@@ -525,6 +551,7 @@ class IncrementBuilder:
 
     def __init__(self, baseline, project_root):
         self.baseline = baseline
+        self._project_root = Path(project_root).resolve()
         self.snapshots, files = validate_archive(baseline, project_root)
         self.retained_hashes = {digest(raw) for name, raw in files.items() if "/raw/" in name}
         del files
@@ -563,7 +590,24 @@ class IncrementBuilder:
                 self.document["objects"][sha] = encode({domain + "/" + name: raw})["files"][domain + "/" + name]
 
     def finish(self, project_root):
-        candidate = resolve_increment(self.document, self.baseline)
-        semantic = observations(candidate, self.baseline, project_root)
+        if Path(project_root).resolve() != self._project_root:
+            candidate = resolve_increment(self.document, self.baseline)
+            semantic = observations(candidate, self.baseline, project_root)
+        else:
+            semantic = self._observations(project_root)
         require(not semantic["revised_partitions"], "positions historical revision requires review")
         return self.document, semantic
+
+    def _observations(self, project_root):
+        files = _resolve_increment_files(self.document, self.baseline, validated_snapshots=self.snapshots)
+        snapshots = dict(self.snapshots)
+        if files is not None:
+            _check_file_limits(files)
+            changed = tuple(self.document["updates"])
+            changed_files = {name: raw for name, raw in files.items() if name.split("/", 1)[0] in changed}
+            del files
+            # Resolution only replaces files for updated boards. Unchanged
+            # boards reuse the full source validation done at construction.
+            snapshots.update(_validate_archive_files(changed_files, project_root, changed))
+            del changed_files
+        return _snapshot_observations(snapshots, self.snapshots)

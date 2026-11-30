@@ -48,6 +48,44 @@ def test_noop_proof_has_no_objects_or_rows_and_reconstructs_exact_baseline():
     assert codec.canonical(resolved) == codec.canonical(baseline)
 
 
+def publish_palm_day(builder):
+    rows, raw, url = Source().holdings(date(2026, 10, 9), ('M', 'Y', 'P'))
+    fresh = [row for row in rows if row['scope'].rstrip('0123456789') == 'P']
+    builder.publish(Path('palm'), [], fresh, [('stockapi_DCE_20261009', raw, url, 'json')], [])
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_collector_reuses_verified_unchanged_boards_and_matches_offline_replay(monkeypatch, changed):
+    baseline = archive(day='2026-10-08')
+    replay = codec._replay_source
+    domains = []
+
+    def tracked(key, source, raw, domain, spec, project_root=None):
+        domains.append(domain)
+        return replay(key, source, raw, domain, spec, project_root)
+
+    monkeypatch.setattr(codec, '_replay_source', tracked)
+    builder = codec.IncrementBuilder(baseline, ROOT)
+    assert tuple(domains) == codec.DOMAINS
+    domains.clear()
+    if changed:
+        publish_palm_day(builder)
+    document, observed = builder.finish(ROOT)
+
+    assert set(domains) == ({'palm'} if changed else set())
+    resolved = codec.resolve_increment(document, baseline)
+    assert observed == codec.observations(resolved, baseline, ROOT)
+    assert observed['business_changed'] is changed
+
+
+def test_collector_rejects_changed_board_when_rows_differ_from_captured_source():
+    builder = codec.IncrementBuilder(archive(day='2026-10-08'), ROOT)
+    publish_palm_day(builder)
+    builder.document['updates']['palm']['domestic'][0]['positions'] += 1
+    with pytest.raises(ValueError, match='source replay differs'):
+        builder.finish(ROOT)
+
+
 @pytest.mark.parametrize("value", [
     {"地区": "柳州", "price": 0, "missing": None, "flag": False},
     {"b": [{"value": 1.25e-12}, "引号\"与换行\n"], "a": -0.0},

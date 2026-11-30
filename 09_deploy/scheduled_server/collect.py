@@ -85,7 +85,7 @@ def prepare(request,baseline,output,credentials):
         package(request,output,payloads,semantic,host)
         return {'observations':semantic,'source_checks':semantic['source_checks']}
     if job.startswith('positions_'):
-        from agri_research_agent.automation.positions_scheduled_collection import collect_bundle
+        from agri_research_agent.automation.positions_scheduled_collection import collect_increment
         from agri_research_agent.positions import delivery as codec
         previous=codec.read_archive(baseline/host.POSITIONS_STABLE)
         kwargs={}
@@ -93,10 +93,8 @@ def prepare(request,baseline,output,credentials):
             if job != 'positions_domestic': raise ValueError('stock API is domestic only')
             from agri_research_agent.oilseed_positions.stock_api import StockApiSources
             kwargs['stock_source']=StockApiSources(token=credentials['STOCK_API_TOKEN'])
-        increment,attempts=collect_bundle(previous,output,markets=job.removeprefix('positions_'),today=date.fromisoformat(request['business_date']),
-            cftc_annual=job=='positions_foreign',incremental=True,**kwargs)
-        archive=codec.resolve_increment(increment,previous)
-        semantic=codec.observations(archive,previous,SOURCE)
+        increment,attempts,semantic=collect_increment(previous,output,markets=job.removeprefix('positions_'),
+            today=date.fromisoformat(request['business_date']),cftc_annual=job=='positions_foreign',**kwargs)
         payload=codec.canonical(increment)
         # Even NO_CHANGE carries a tiny baseline-bound proof through the existing
         # independent validator and CAS publisher, never a full historical package.
