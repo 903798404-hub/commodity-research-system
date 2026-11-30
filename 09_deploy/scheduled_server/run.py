@@ -195,7 +195,7 @@ def collector_command(config, work, *, public_preflight=False):
         '--mount',f'type=bind,src={work / "baseline"},dst=/baseline,readonly',
         '--mount',f'type=bind,src={work / "collection"},dst=/output']
     if config['job'].startswith('positions_'):
-        command.extend(['--memory-swap', memory])
+        command.extend(['--memory-swap', '2048m'])
         relative='01_data/processed/commodity_positions/positions_archive.json'
         command += ['--mount',f'type=bind,src={config["allocation_root"]}/{relative},dst=/baseline/{relative},readonly']
         # Host launcher is stdlib-only; the pinned image interprets this store.

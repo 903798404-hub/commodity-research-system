@@ -142,7 +142,7 @@ def test_collectors_have_no_formal_writable_mount_or_credentials_in_args(runner,
         expected_memory = '1536m' if job.startswith('positions_') else '1024m' if job == 'akshare' else '768m'
         assert command[command.index('--memory')+1] == expected_memory
         if job.startswith('positions_'):
-            assert command[command.index('--memory-swap')+1] == expected_memory
+            assert command[command.index('--memory-swap')+1] == '2048m'
         else:
             assert '--memory-swap' not in command
         mounts=[command[i+1] for i,x in enumerate(command) if x=='--mount']
