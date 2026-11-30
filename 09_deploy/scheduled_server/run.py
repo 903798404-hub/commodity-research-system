@@ -184,15 +184,18 @@ def collector_command(config, work, *, public_preflight=False):
     public_materialize=config['job']=='akshare' and not public_preflight
     baseline='preflight-baseline' if public_preflight else 'baseline'
     output='preflight' if public_preflight else 'collection'
+    # Positions replay the retained evidence archive before emitting a sparse increment.
+    memory = {'positions_domestic': '1536m', 'positions_foreign': '1536m', 'akshare': '1024m'}.get(config['job'], '768m')
     command = ['docker','run','--rm','-i','--name',work.name,'--pull','never','--network','bridge',
         '--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','65532:65532',
-        '--memory','1024m' if config['job']=='akshare' else '768m','--cpus','1','--pids-limit','96',
+        '--memory',memory,'--cpus','1','--pids-limit','96',
         '--log-driver','json-file','--log-opt','max-size=20m','--log-opt','max-file=5',
         '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=128m','--env','TZ=Asia/Shanghai',
         '--mount',f'type=bind,src={ROOT},dst=/source,readonly',
         '--mount',f'type=bind,src={work / "baseline"},dst=/baseline,readonly',
         '--mount',f'type=bind,src={work / "collection"},dst=/output']
     if config['job'].startswith('positions_'):
+        command.extend(['--memory-swap', memory])
         relative='01_data/processed/commodity_positions/positions_archive.json'
         command += ['--mount',f'type=bind,src={config["allocation_root"]}/{relative},dst=/baseline/{relative},readonly']
         # Host launcher is stdlib-only; the pinned image interprets this store.
