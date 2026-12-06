@@ -1815,6 +1815,10 @@
       "role": "runtime_configuration"
     },
     {
+      "path": "03_src/agri_research_agent/sugar_positions/ice_weekly.py",
+      "role": "runtime_configuration"
+    },
+    {
       "path": "03_src/agri_research_agent/sugar_positions/model.py",
       "role": "runtime_configuration"
     },
