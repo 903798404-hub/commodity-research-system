@@ -185,6 +185,14 @@ def _replay_source(key, source, raw, domain, spec, project_root=None):
         kwargs = {} if domain == "sugar" else {"market": market, "expected_code": code,
                                                 "expected_name": spec[domain]["foreign"][market]["name"]}
         return "foreign", parse_cftc(strict_json(raw), suffix, url, stamp, **kwargs)
+    if key.startswith("ice_weekly_"):
+        from agri_research_agent.sugar_positions.ice_weekly import parse_weekly, weekly_url
+        match = re.fullmatch(r"ice_weekly_(20\d{6})_(futures_only|combined)", key)
+        require(domain == "sugar" and match is not None, "positions ICE weekly key invalid")
+        day = datetime.strptime(match[1], "%Y%m%d").date()
+        kind = match[2]
+        require(url == weekly_url(day, kind), "positions ICE weekly URL invalid")
+        return "foreign", parse_weekly(raw, day, kind, url, stamp)
     if key.startswith("ice_"):
         year = int(key[4:])
         require(domain == "sugar" and url == f"https://www.ice.com/publicdocs/futures/COTHist{year}.csv",
@@ -318,7 +326,7 @@ def _validate_archive_files(files, project_root, domains):
             require(type(source["sha256"]) is str and SHA.fullmatch(source["sha256"]), "positions source SHA invalid")
             path = relative(source["raw_file"])
             require(len(path.parts) == 2 and path.parts[0] == "raw" and
-                    re.fullmatch(source["sha256"] + r"\.(?:csv|html|xlsx|json|zip)", path.parts[1]),
+                    re.fullmatch(source["sha256"] + r"\.(?:csv|html|xlsx|json|zip|pdf)", path.parts[1]),
                     "positions raw path invalid")
             name = prefix + str(path)
             expected.add(name)

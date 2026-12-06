@@ -75,6 +75,12 @@ def _collect_positions(baseline, work, *, markets, today, cftc_annual, stock_sou
                 start_day=start_day, end_day=end_day, euro_start=max(date(2026, 9, 30), today - timedelta(days=35)),
                 existing_dates=existing,include_cftc=not cftc_annual)
         foreign, domestic, captures, observed = rows
+        if domain == "sugar" and markets == "foreign" and incremental:
+            from agri_research_agent.sugar_positions.ice_weekly import collect_missing
+            weekly_rows, weekly_raws, weekly_checks = collect_missing(OfficialSources(), today, old["foreign"], foreign)
+            foreign.extend(weekly_rows)
+            captures.extend(weekly_raws)
+            observed.extend(weekly_checks)
         if annual:
             more,raws,checks=annual.collect(domain,specs.get(domain),old['foreign'],start_year)
             foreign.extend(more);captures.extend(raws);observed.extend(checks)

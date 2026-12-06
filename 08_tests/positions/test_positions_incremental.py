@@ -189,6 +189,9 @@ def test_newer_single_contract_does_not_advance_whole_variety_watermark(tmp_path
 @pytest.mark.parametrize('today,start_year',[(date(2026,10,17),2026),(date(2027,1,10),2026)])
 def test_annual_window_avoids_closed_year_downloads_but_keeps_rollover(tmp_path,monkeypatch,today,start_year):
     from agri_research_agent.positions.cftc_annual import AnnualSources
+    from agri_research_agent.sugar_positions import ice_weekly
+
+    monkeypatch.setattr(ice_weekly, 'collect_missing', lambda *args: ([], [], []))
     seen=[]
     def collect(*a,**k):
         assert k['start_year']==start_year
