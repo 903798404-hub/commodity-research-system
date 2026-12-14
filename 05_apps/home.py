@@ -14,6 +14,7 @@ from navigation import research_navigation_groups
 from ui_theme import (
     render_home_footer,
     render_home_header,
+    render_commodity_quick_link,
     render_navigation_card,
     render_section_heading,
     render_workspace_page_link,
@@ -59,7 +60,7 @@ def get_external_app_url(catalog_path: Path, title: str) -> str:
 
 
 def render_home(catalog_path: Path | None = None, *, workspace_page: StreamlitPage | None = None) -> None:
-    """Render the sidebar information architecture as expanded research navigation."""
+    """Render the expanded homepage from the same registry used by the sidebar."""
 
     del catalog_path
     render_home_header(
@@ -69,8 +70,19 @@ def render_home(catalog_path: Path | None = None, *, workspace_page: StreamlitPa
         email="xx20236@outlook.com",
     )
 
-    render_section_heading("研究导航")
-    for group in research_navigation_groups():
+    groups = research_navigation_groups()
+    with st.container(key="agri_home_tools", horizontal=True,
+                      horizontal_alignment="distribute", vertical_alignment="center"):
+        with st.container(width=110):
+            render_section_heading("研究导航")
+        for group in groups:
+            if group.title == "工作台":
+                for item in group.items:
+                    with st.container(width=180):
+                        render_workspace_page_link(item, label=item.label, workspace_page=workspace_page)
+    for group in groups:
+        if group.title == "工作台":
+            continue
         st.html(f'<h3 class="agri-navigation-group-title">{group.title}</h3>')
         for offset in range(0, len(group.items), 3):
             for column, item in zip(st.columns(3), group.items[offset:offset + 3]):
@@ -81,5 +93,12 @@ def render_home(catalog_path: Path | None = None, *, workspace_page: StreamlitPa
                         with st.container(key=f"agri_home_card_{item.key}"):
                             st.html(render_navigation_card(item, include_action=False))
                             render_workspace_page_link(item, label="进入模块", workspace_page=workspace_page)
+        if group.quick_links:
+            with st.container(key=f"agri_quick_links_{group.title}"):
+                st.html('<span class="agri-quick-link-label">品种快捷入口</span>')
+                for offset in range(0, len(group.quick_links), 4):
+                    for col, link in zip(st.columns(4), group.quick_links[offset:offset + 4]):
+                        with col:
+                            render_commodity_quick_link(link, workspace_page=workspace_page)
 
     render_home_footer("研究内容仅供参考，不构成投资建议。")

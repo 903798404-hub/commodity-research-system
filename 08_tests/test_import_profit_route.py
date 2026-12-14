@@ -36,7 +36,7 @@ def test_authoritative_route_is_unique_and_catalog_schema_stays_deployment_only(
     groups = {group.title: group.items for group in workspace.SIDEBAR_NAVIGATION}
     matching = [
         item
-        for item in groups["研究工具"]
+        for item in groups["豆系"]
         if item.target == workspace.IMPORT_PROFIT_ROUTE_ID
     ]
     assert [(item.label, item.target, item.external_env) for item in matching] == [

@@ -115,6 +115,41 @@ SIDEBAR_NAVIGATION = NAVIGATION_GROUPS
 from computation_cache import cache_computation
 
 
+# Stable public aliases used by the commodity-hub quick links.  Keep this
+# deliberately small: unknown query values must never select an arbitrary
+# contract or pass through to a page widget.
+COMMODITY_PRESELECTIONS = {
+    "soybean_meal": {"domain": "soybean", "scope": "M", "instrument": "M", "basis": "豆粕"},
+    "soybean_oil": {"domain": "soybean", "scope": "Y", "instrument": "Y", "basis": "豆油", "international": "豆油"},
+    "rapeseed": {"domain": "rapeseed", "scope": "RS", "instrument": None, "basis": None},
+    "rapeseed_meal": {"domain": "rapeseed", "scope": "RM", "instrument": "RM", "basis": "菜粕"},
+    "rapeseed_oil": {"domain": "rapeseed", "scope": "OI", "instrument": "OI", "basis": "菜油", "international": "菜油"},
+    "palm_oil": {"domain": "palm", "scope": "P", "instrument": "P", "basis": "棕榈油", "international": "棕榈油"},
+    "sugar": {"domain": "sugar", "scope": "SR", "instrument": "SR", "basis": None},
+}
+COMMODITY_PRESELECTION_ALIASES = {
+    **{key: key for key in COMMODITY_PRESELECTIONS},
+    "豆粕": "soybean_meal", "M": "soybean_meal",
+    "豆油": "soybean_oil", "Y": "soybean_oil",
+    "菜籽": "rapeseed", "RS": "rapeseed",
+    "菜粕": "rapeseed_meal", "RM": "rapeseed_meal",
+    "菜油": "rapeseed_oil", "OI": "rapeseed_oil",
+    "棕榈油": "palm_oil", "P": "palm_oil", "白糖": "sugar", "SR": "sugar",
+}
+
+
+def resolve_commodity_preselection(value: object) -> str | None:
+    """Return a whitelisted commodity alias, or None for an unsafe/unknown value."""
+    if not isinstance(value, str):
+        return None
+    return COMMODITY_PRESELECTION_ALIASES.get(value.strip())
+
+
+def selected_commodity_context() -> dict[str, object] | None:
+    alias = st.session_state.get("selected_commodity_context")
+    return COMMODITY_PRESELECTIONS.get(alias) if isinstance(alias, str) else None
+
+
 def get_database_path() -> Path:
     return resolve_domestic_spread_path(DATA_DIR)
 
@@ -341,18 +376,25 @@ def render_spread_grid(
                 )
 
 
-def render_spread_dashboard() -> None:
+def render_spread_dashboard(selected_commodity: dict[str, object] | None = None) -> None:
     st.header("价差看板")
     view = st.segmented_control("研究视图", ["价差", "仓单季节性"], default="价差", key="spread_research_view")
     if view == "仓单季节性":
         render_warehouse_receipts(PROJECT_ROOT)
         return
-    board = st.radio("板块", BOARD_OPTIONS, horizontal=True, label_visibility="collapsed")
-    render_domestic_spreads(board)
+    instrument = selected_commodity.get("instrument") if selected_commodity else None
+    preferred_board = {"M": BOARD_OPTIONS[0], "Y": BOARD_OPTIONS[0], "RM": BOARD_OPTIONS[1],
+                       "OI": BOARD_OPTIONS[1], "P": BOARD_OPTIONS[1], "SR": BOARD_OPTIONS[2]}.get(instrument)
+    if preferred_board:
+        st.session_state["spread_board"] = preferred_board
+    board = st.radio("板块", BOARD_OPTIONS, index=BOARD_OPTIONS.index(preferred_board) if preferred_board else 0,
+                     horizontal=True, label_visibility="collapsed", key="spread_board")
+    render_domestic_spreads(board, selected_commodity=selected_commodity)
 
 
 def render_domestic_spreads(
     board: str, *, show_workbench_status: bool = True, snapshot_path: Path | None = None,
+    selected_commodity: dict[str, object] | None = None,
 ) -> None:
     with st.expander("展示设置"):
         method = st.selectbox("计算方法", ["绝对价差 A-B", "商品比值 A/B"])
@@ -369,6 +411,13 @@ def render_domestic_spreads(
     success_data = data[data["status"] == "success"].copy()
     config = load_spread_config(SPREAD_CONFIG_FILE, SPREAD_CONFIG_FILE.stat().st_mtime if SPREAD_CONFIG_FILE.exists() else 0)
     board_spreads = configured_spreads(success_data, config)
+    instrument = selected_commodity.get("instrument") if selected_commodity else None
+    if instrument:
+        board_spreads = {
+            name: [spread for spread in spreads
+                   if (parsed := parse_spread_name(spread)) is not None and instrument in parsed[0]]
+            for name, spreads in board_spreads.items()
+        }
 
     if show_workbench_status:
         render_update_status(data)
@@ -432,10 +481,16 @@ def apply_workspace_navigation_request() -> None:
     if isinstance(requested_page, str) and requested_page in WORKSPACE_PAGES:
         st.session_state.selected_workspace_page = requested_page
         del st.query_params["workspace_page"]
+    requested = st.query_params.get("commodity")
+    if isinstance(requested, str):
+        alias = resolve_commodity_preselection(requested)
+        if alias is not None:
+            st.session_state.selected_commodity_context = alias
+        del st.query_params["commodity"]
 
 
 def main() -> None:
-    st.set_page_config(page_title="油脂油料研究工作台", layout="wide")
+    st.set_page_config(page_title="农产品研究工作台", layout="wide")
     if "selected_workspace_page" not in st.session_state:
         st.session_state.selected_workspace_page = "首页"
     apply_workspace_navigation_request()
@@ -464,6 +519,11 @@ def main() -> None:
 def render_selected_workspace_page(selected_page: str, *, workspace_page=None) -> None:
     """Dispatch one validated workspace route without preloading others."""
 
+    # A quick link is a one-render instruction.  The target widget owns its
+    # state afterwards, so users can freely change filters and compare products.
+    selected_commodity = selected_commodity_context()
+    st.session_state.pop("selected_commodity_context", None)
+
     if selected_page != SUGAR_BASIS_PAGE_TITLE:
         for key in list(st.session_state):
             if key == "sugar_history_years" or key.startswith(("sugar_regional_start_", "sugar_regional_end_")):
@@ -479,7 +539,7 @@ def render_selected_workspace_page(selected_page: str, *, workspace_page=None) -
     elif selected_page == FOREIGN_FX_PAGE_TITLE:
         render_foreign_fx_page(project_root=PROJECT_ROOT)
     elif selected_page == "基差/一口价":
-        render_basis_page(get_public_basis_current_root())
+        render_basis_page(get_public_basis_current_root(), selected_commodity=selected_commodity)
     elif selected_page == SUGAR_SPREAD_PAGE_TITLE:
         from sugar_spreads_page import render_sugar_spreads_page
 
@@ -503,6 +563,9 @@ def render_selected_workspace_page(selected_page: str, *, workspace_page=None) -
         render_brazil_soy_page()
     elif selected_page == SUGAR_WEATHER_PAGE_TITLE:
         render_sugar_weather_page()
+    elif selected_page == "白糖研究":
+        from sugar_research_page import render_sugar_research
+        render_sugar_research(PROJECT_ROOT, workspace_page=workspace_page)
     elif selected_page in WEATHER_PAGE_ROUTES:
         render_weather_research_page(WEATHER_PAGE_ROUTES[selected_page])
     elif selected_page == THAILAND_SUGARCANE_WEATHER_PAGE_TITLE:
@@ -517,7 +580,7 @@ def render_selected_workspace_page(selected_page: str, *, workspace_page=None) -
     elif selected_page == "运行监控":
         render_status_page()
     elif selected_page == "外资与重点席位":
-        render_foreign_seats_page(PROJECT_ROOT)
+        render_foreign_seats_page(PROJECT_ROOT, selected_commodity=selected_commodity)
     elif selected_page == IMPORT_PROFIT_ROUTE_ID:
         render_import_profit_route()
     elif selected_page == CANOLA_IMPORT_ROUTE_ID:
@@ -527,11 +590,10 @@ def render_selected_workspace_page(selected_page: str, *, workspace_page=None) -
     elif selected_page == SUGAR_IMPORT_ROUTE_ID:
         render_sugar_import_profit_page()
     elif selected_page == INTERNATIONAL_SPREAD_PAGE_TITLE:
-        render_international_spread_page(project_root=PROJECT_ROOT)
+        render_international_spread_page(project_root=PROJECT_ROOT, selected_commodity=selected_commodity)
     else:
-        render_spread_dashboard()
+        render_spread_dashboard(selected_commodity)
 
 
 if __name__ == "__main__":
     main()
-

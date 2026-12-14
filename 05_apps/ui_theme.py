@@ -66,6 +66,11 @@ def inject_workspace_theme() -> None:
 .agri-card-keyword { color: #354C64; font-weight: 650; }
 .agri-card-action { display: inline-flex; width: fit-content; min-height: 34px; margin-top: auto; padding: 0 14px; align-self: flex-end; align-items: center; justify-content: center; border-radius: 7px; background: #245B97; color: #FFF !important; font-size: 13px; font-weight: 750; text-decoration: none !important; }
 .agri-card-action:hover { background: #1C4879; color: #FFF !important; }
+.agri-quick-links { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 14px; }
+.st-key-agri_quick_links_豆系, .st-key-agri_quick_links_菜系, .st-key-agri_quick_links_棕榈油 { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 14px; }
+.agri-quick-link-label { width: 100%; color: #718195; font-size: 12px; font-weight: 750; }
+.st-key-agri_quick_links_豆系 [data-testid="stPageLink"] a, .st-key-agri_quick_links_菜系 [data-testid="stPageLink"] a, .st-key-agri_quick_links_棕榈油 [data-testid="stPageLink"] a { min-height: 29px; padding: 0 10px; border: 1px solid #D6E3F0; border-radius: 999px; background: #F7FAFD; color: #315A81; font-size: 12px; }
+.st-key-agri_quick_links_豆系 [data-testid="stPageLink"] a:hover, .st-key-agri_quick_links_菜系 [data-testid="stPageLink"] a:hover, .st-key-agri_quick_links_棕榈油 [data-testid="stPageLink"] a:hover { border-color: #8FB5D8; background: #EDF5FC; }
 .agri-card-action.is-disabled { cursor: not-allowed; background: #E7EDF4; color: #8A99A9 !important; }
 .agri-footer { margin: 27px 0 4px; padding-top: 14px; border-top: 1px solid #DCE4EE; color: #748396; font-size: 12px; line-height: 1.6; }
 .agri-sidebar { margin: -1rem -1rem 0; font-family: inherit; }
@@ -91,7 +96,12 @@ def inject_workspace_theme() -> None:
 [class*="st-key-agri_nav_item_"] [data-testid="stPageLink"] a:hover { background: #EDF4FB; color: #204E82; }
 [class*="st-key-agri_nav_item_"][class*="_active"] [data-testid="stPageLink"] a { border-left-color: #2870B7; background: #E8F1FB; color: #174F86; font-weight: 800; }
 [class*="st-key-agri_home_card_"] { border: 1px solid #DCE5EF; border-radius: 14px; background: #FFF; padding: 19px; box-shadow: 0 5px 16px rgba(22,43,68,.055); }
-[class*="st-key-agri_home_card_"] .agri-card { padding: 0; border: 0; box-shadow: none; min-height: 150px; }
+.st-key-agri_home_tools .agri-section { margin: 0; }
+.st-key-agri_home_tools [data-testid="stPageLink"] a { justify-content: center; background: #EFF5FB; border-radius: 7px; }
+.st-key-agri_home_tools [data-testid="stPageLink"] a p { color: #245B97; font-weight: 650; }
+[class*="st-key-agri_home_card_"] .agri-card { padding: 0; border: 0; box-shadow: none; min-height: 110px; }
+.st-key-agri_home_card_sugar_research { border-color: #90B2D9; background: #F5FAFF; }
+.st-key-agri_home_card_sugar_research .agri-card { background: transparent; }
 [class*="st-key-agri_home_card_"] [data-testid="stPageLink"] a { width: fit-content; margin-left: auto; padding: 7px 14px; border-radius: 7px; background: #245B97; color: #FFF; font-size: 13px; font-weight: 750; }
 [class*="st-key-agri_home_card_"] [data-testid="stPageLink"] a:hover { background: #1C4879; }
 [class*="st-key-agri_home_card_"] [data-testid="stPageLink"] a p { color: #FFF; font-size: 13px; font-weight: 750; }
@@ -102,14 +112,21 @@ def inject_workspace_theme() -> None:
   .agri-card-collection { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
+  .agri-sidebar-brand { padding: 13px 12px 11px; }
+  .agri-sidebar-brand strong { font-size: 14px; }
+  .agri-sidebar-brand span { font-size: 9px; }
+  .agri-nav-group-title { margin: 0 0 3px 4px; font-size: 9px; }
+  [class*="st-key-agri_nav_item_"] [data-testid="stPageLink"] a { min-height: 30px; padding: 0 7px; font-size: 12px; }
   .agri-home-header { padding-bottom: 17px; }
   .agri-home-title { font-size: clamp(29px, 8.8vw, 37px); white-space: nowrap; }
   .agri-section { align-items: start; flex-direction: column; gap: 4px; margin-top: 21px; }
   .agri-section p { text-align: left; }
   .agri-card-area { container-type: normal; }
   .agri-card-collection { grid-template-columns: 1fr; }
-  .agri-card { min-height: 0; }
+  .agri-card, [class*="st-key-agri_home_card_"] .agri-card { min-height: 0; }
   .agri-card-description { min-height: 0; }
+  .st-key-agri_quick_links_豆系, .st-key-agri_quick_links_菜系, .st-key-agri_quick_links_棕榈油 { gap: 5px; }
+  .st-key-agri_quick_links_豆系 [data-testid="stPageLink"] a, .st-key-agri_quick_links_菜系 [data-testid="stPageLink"] a, .st-key-agri_quick_links_棕榈油 [data-testid="stPageLink"] a { min-height: 27px; padding: 0 8px; font-size: 11px; }
 }
 </style>
         """
@@ -125,7 +142,8 @@ def render_sidebar_navigation(
       <div><strong>农产品研究工作台</strong><span>AGRICULTURAL RESEARCH</span></div>
     </header>''')
     for group in groups:
-        st.html(f'<div class="agri-nav-group-title">{escape(group.title)}</div>')
+        if group.title != "工作台":
+            st.html(f'<div class="agri-nav-group-title">{escape(group.title)}</div>')
         for item in group.items:
             if item.external_env:
                 external_url = os.getenv(item.external_env, "").strip()
@@ -149,14 +167,28 @@ def render_sidebar_navigation(
 
 
 def render_workspace_page_link(
-    item: NavigationItem, *, label: str, workspace_page: StreamlitPage | None = None
+    item: NavigationItem, *, label: str, workspace_page: StreamlitPage | None = None,
+    commodity: str | None = None,
 ) -> None:
     """Target the formal entry without reloading the document or WebSocket."""
+    query_params = {"workspace_page": item.target}
+    if commodity:
+        query_params["commodity"] = commodity
     st.page_link(
         workspace_page or str(Path(__file__).with_name("streamlit_app.py")),
         label=label,
-        query_params={"workspace_page": item.target},
+        query_params=query_params,
         width="stretch",
+    )
+
+
+def render_commodity_quick_link(
+    quick_link: object, *, workspace_page: StreamlitPage | None = None,
+) -> None:
+    """Render a product shortcut while keeping route and alias data explicit."""
+    render_workspace_page_link(
+        quick_link, label=quick_link.label, workspace_page=workspace_page,
+        commodity=quick_link.commodity,
     )
 
 

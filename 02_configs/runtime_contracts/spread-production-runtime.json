@@ -1947,6 +1947,22 @@
       "role": "runtime_configuration"
     },
     {
+      "path": "03_src/agri_research_agent/sugar_import_profit/prefill.py",
+      "role": "runtime_configuration"
+    },
+    {
+      "path": "03_src/agri_research_agent/sugar_research.py",
+      "role": "runtime_configuration"
+    },
+    {
+      "path": "05_apps/sugar_brazil_panel.py",
+      "role": "runtime_configuration"
+    },
+    {
+      "path": "05_apps/sugar_research_page.py",
+      "role": "runtime_configuration"
+    },
+    {
       "path": "05_apps/sugar_import_profit_page.py",
       "role": "runtime_configuration"
     },

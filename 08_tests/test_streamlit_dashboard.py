@@ -88,42 +88,36 @@ def test_homepage_expands_the_authoritative_sidebar_navigation(monkeypatch) -> N
     research_items = [item for group in research_groups for item in group.items]
 
     assert [item.label for item in research_items] == [
+        "研究快览 / 最新变化", "白糖研究", "白糖价差", "白糖持仓", "白糖基差", "白糖进口利润", "白糖天气",
+        "美豆周度跟踪", "巴西大豆种植与生长", "大豆天气", "大豆进口榨利",
+        "加拿大菜籽周度跟踪", "菜籽天气", "加拿大菜籽进口榨利", "棕榈油天气", "棕榈油进口利润",
         "外盘汇率",
         "国际价差",
         "价差动态",
         "国内现货（基差与一口价）",
-        "白糖价差",
-        "白糖持仓",
-        "白糖基差",
-        "白糖进口利润",
-        "白糖天气",
-        "美豆周度跟踪",
-        "加拿大菜籽周度跟踪",
-        "巴西大豆种植与生长",
-        "大豆天气",
-        "菜籽天气",
-        "棕榈油天气",
+        "外资与重点席位",
         "USDA供需平衡",
         "Oil World供需平衡",
-        "大豆进口榨利",
-        "加拿大菜籽进口榨利",
-        "棕榈油进口利润",
-        "外资与重点席位",
         "运行监控",
     ]
 
     workspace = _import_workspace()
     app = AppTest.from_file(str(FORMAL_ENTRY), default_timeout=20).run()
     assert not app.exception
+    headings = [item.proto.body for item in app.main.get("html")
+                if item.proto.body.startswith('<h3 class="agri-navigation-group-title">')]
+    assert headings == [f'<h3 class="agri-navigation-group-title">{title}</h3>'
+                        for title in ("白糖", "豆系", "菜系", "棕榈油", "跨品种研究", "全球供需", "系统")]
+    assert app.main.get("page_link")[0].proto.label == "研究快览 / 最新变化"
     home_source = (PROJECT_ROOT / "05_apps" / "home.py").read_text(encoding="utf-8")
     assert "最近访问" not in home_source
     assert "自定义首页" not in home_source
     assert "清除记录" not in home_source
     assert [group.title for group in workspace.SIDEBAR_NAVIGATION] == [
-        "工作台", "市场行情", "白糖", "周度跟踪", "天气研究", "国际供需", "研究工具"
+        "工作台", "白糖", "豆系", "菜系", "棕榈油", "跨品种研究", "全球供需", "系统"
     ]
     sidebar_research_items = [
-        item for group in workspace.SIDEBAR_NAVIGATION if group.title != "工作台" for item in group.items
+        item for group in workspace.SIDEBAR_NAVIGATION for item in group.items if item.key != "home"
     ]
     assert research_items == sidebar_research_items
     assert set(workspace.WORKSPACE_PAGES) == {"印度作物天气", "泰国甘蔗天气", "广西甘蔗天气", "云南甘蔗天气"} | {
@@ -134,7 +128,7 @@ def test_homepage_expands_the_authoritative_sidebar_navigation(monkeypatch) -> N
     }
 
     cards_markup = "\n".join(ui_theme.render_navigation_card(item) for item in research_items)
-    assert cards_markup.count('class="agri-card"') == 22
+    assert cards_markup.count('class="agri-card"') == 24
     assert cards_markup.count('class="agri-card-keyword"') == 18
     assert cards_markup.count('class="agri-card-detail-label"') == 8
     assert "?home_target=" not in cards_markup
@@ -181,13 +175,17 @@ def test_weather_navigation_exposes_all_approved_soybean_countries(monkeypatch) 
     weather_page = importlib.import_module("weather_research_page")
     groups = {group.title: group.items for group in workspace.SIDEBAR_NAVIGATION}
 
-    assert [(item.label, item.target, item.external_env) for item in groups["周度跟踪"]] == [
+    assert [(item.label, item.target, item.external_env) for item in groups["豆系"]] == [
         ("美豆周度跟踪", workspace.SOYBEAN_CROP_PAGE_TITLE, None),
-        ("加拿大菜籽周度跟踪", workspace.CANADA_CANOLA_PAGE_TITLE, None),
         ("巴西大豆种植与生长", workspace.BRAZIL_SOY_PAGE_TITLE, None),
+        ("大豆天气", workspace.SOYBEAN_WEATHER_PAGE_TITLE, None),
+        ("大豆进口榨利", workspace.IMPORT_PROFIT_ROUTE_ID, None),
     ]
-    assert [item.label for item in groups["天气研究"]] == [
-        "大豆天气", "菜籽天气", "棕榈油天气"
+    assert [item.label for item in groups["菜系"]] == [
+        "加拿大菜籽周度跟踪", "菜籽天气", "加拿大菜籽进口榨利"
+    ]
+    assert [item.label for item in groups["棕榈油"]] == [
+        "棕榈油天气", "棕榈油进口利润"
     ]
     assert "美国大豆天气研究" not in [
         item.label for group in workspace.SIDEBAR_NAVIGATION for item in group.items

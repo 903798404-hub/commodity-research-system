@@ -186,6 +186,51 @@ def _monthly(store, enabled, freight_root=None):
         else:
             r['freight_origin'] = provenance(None, r['freight'], day.isoformat())
         r.update(insurance=None, rizhao=None, rizhao_date='')
+    if country == '巴西':
+        from agri_research_agent.sugar_import_profit.prefill import (
+            SOURCE, apply_prefill, build_candidates, load_vhp_rows, quote_dates)
+        try:
+            vhp_rows = load_vhp_rows()
+        except (ValueError, TypeError, KeyError) as exc:
+            vhp_rows = []
+            st.warning('文华VHP报价暂不可用：' + str(exc))
+        dates = quote_dates(vhp_rows)
+        if dates:
+            st.caption(f"文华 VHP 最新报价日 {dates[0]}，切换到相同测算日可核对预填。")
+        if day.isoformat() in dates:
+            # The source quote date is bound to the selected measurement day;
+            # never let a user apply another day's quote to this session.
+            current_vhp = [r for r in vhp_rows if r["date"] == day.isoformat()]
+            candidates = build_candidates(current_vhp, month_periods(day), day.isoformat(), quotes)
+            st.caption('报价日严格对应当前测算日；来源：' + SOURCE + '；仅可预填未来12个月船期。预填只改当前会话，不自动保存；海运费不变。')
+            display = pd.DataFrame([dict(船期=c['shipment'], 卖价=c['quote'],
+                文华ICE挂靠合约=c['source_ice_contract'] or '缺值', 系统默认ICE合约=c['default_ice_contract'] or '不适用',
+                当前实际ICE合约=c['actual_ice_contract'] or '缺值',
+                合约差异=('一致' if c['contract_match'] else '不一致'), 状态=('可预填' if c['eligible'] else c['reason']),
+                报价日=c['source_date'], 发布日=c['published'] or '') for c in candidates])
+            st.dataframe(display, hide_index=True, width='stretch')
+            blanks = [c['period'] for c in candidates if c['eligible'] and c.get('existing_quote') is None]
+            chosen = st.multiselect('确认预填空白船期（逐项选择）', blanks, key=key + ':vhp-blank')
+            conflicts = [c for c in candidates if c.get('existing_quote') is not None and c['contract_match']]
+            confirmed_conflicts = []
+            for c in conflicts:
+                if st.checkbox(f"保留人工报价并确认冲突：{c['period']}（原 {c['existing_quote']} / 文华 {c['quote']}）",
+                               key=key + ':vhp-conflict:' + c['period']):
+                    confirmed_conflicts.append(c['period'])
+            if st.button('确认VHP预填（仅会话，不保存）', key=key + ':vhp-apply', disabled=not chosen):
+                staged, audit = apply_prefill(quotes, candidates, chosen, confirmed_conflicts, day.isoformat())
+                staged_payload = dict(initial, quotes=staged)
+                staged_payload['vhp_prefill_audit'] = audit
+                from agri_research_agent.sugar_import_profit.prefill import append_source_notes
+                try:
+                    staged_payload['source'] = append_source_notes(st.session_state.get(key + ':source', initial.get('source')), audit)
+                    st.session_state[key + ':source'] = staged_payload['source']
+                except ValueError as exc:
+                    st.warning(str(exc))
+                    return
+                st.session_state[key + ':initial'] = staged_payload
+                st.session_state[key + ':editor-generation'] = editor_generation + 1
+                st.rerun()
     params = dict(initial['parameters'])
     with st.expander('固定参数与计算公式（可修改）'):
         st.caption('按你提供的参考图设定，不需每日重复填写；每次保存同时保留参数。税费为研究假设。')
@@ -198,7 +243,8 @@ def _monthly(store, enabled, freight_root=None):
                 percent = field in ('tariff_in', 'tariff_out', 'vat', 'loss', 'insurance_rate', 'bank_rate', 'agency_rate')
                 v = columns[i % 3].number_input(('加工及国内运杂费' if field == 'processing' else LABELS[field]) + ('（%）' if percent else ''), value=float(value) * (100 if percent else 1), min_value=0., format='%.6f', key=key + ':' + field)
                 params[field] = v / 100 if percent else v
-        source = st.text_area('报价备注（选填）', initial['source'], key=key + ':source')
+        st.session_state.setdefault(key + ':source', initial['source'])
+        source = st.text_area('报价备注（选填）', key=key + ':source')
     payload = dict(schema_version=RESEARCH_VERSION, date=day.isoformat(), country=country, quote_mode=mode,
                    source=source or '人工录入升贴水及海运费', parameters=params, quotes=quotes, market=st.session_state[key + ':market'])
     if initial.get('historical_market') is not None and payload['market'] is None:

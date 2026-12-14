@@ -99,7 +99,7 @@ def test_monitor_uses_same_source_view_and_keeps_contract_dates_independent(regi
     assert observation.extra["series_dates"] == {"spot": "2026-10-12", "main_basis": "2026-10-09",
                                                 "fixed_01": "2026-10-09", "fixed_05": "2026-10-09", "fixed_09": "2026-10-09"}
     assert observation.actual == "2026-10-09"
-    assert BY_ID["sugar_basis"].pages == ("sugar_basis",)
+    assert BY_ID["sugar_basis"].pages == ("sugar_basis", "sugar_research")
     assert BY_ID["sugar_basis"].manual and BY_ID["sugar_basis"].job is None
 
 

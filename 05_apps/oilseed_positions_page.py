@@ -158,7 +158,8 @@ def render_oilseed_positions_page(project_root, domain, *, data_root=None, previ
         scopes = list(dict.fromkeys([*spec["domestic"], *spec.get("default_scopes", {}).values(),
             *sorted({r["scope"] for r in domestic} - set(spec["domestic"]))]))
         scope = st.selectbox("国内统计范围", scopes,
-            index=scopes.index("OI") if domain == "rapeseed" else 0, key=f"domestic_scope_{domain}",
+            index=(0 if f"domestic_scope_{domain}" in st.session_state else
+                   scopes.index("OI") if domain == "rapeseed" else 0), key=f"domestic_scope_{domain}",
             format_func=lambda v: f"{spec['domestic'][v]} {v} · 品种汇总" if v in spec["domestic"]
                 else f"{v} · 已核对主力参考" if v in references else f"{v} · 合约参考")
         data = [r for r in domestic if r["scope"] == scope]

@@ -1,4 +1,6 @@
 """All navigation destinations map to explicit, independently dated inputs."""
+from dataclasses import replace
+
 from .freshness import Rule
 
 JOBS = {
@@ -87,6 +89,12 @@ for country,label,page,excluded in WEATHER:
 for identity,label,page in [("guangxi","广西甘蔗","sugar_weather"),("yunnan","云南甘蔗","sugar_weather"),("thailand","泰国甘蔗","sugar_weather")]:
     RULES.append(Rule(identity,label+"天气",(page,),"原独立历史与共同起报快照",cadence="weather",deadline="09:30",job=identity))
 
-RULES = tuple(RULES)
+# A summary is a consumer of the original series; never schedule duplicate jobs.
+SUGAR_SUMMARY = frozenset({
+    "sugar_raw_spread", "sugar_white_premium", "sugar_basis", "manual_sugar",
+    "sugar_history", "positions_SR", "foreign_positions_sugar", "warehouse_SR",
+})
+RULES = tuple(replace(rule, pages=rule.pages + ("sugar_research",))
+              if rule.identity in SUGAR_SUMMARY else rule for rule in RULES)
 BY_ID = {rule.identity:rule for rule in RULES}
 assert len(BY_ID)==len(RULES)

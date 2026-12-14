@@ -75,7 +75,7 @@ def test_duplicate_snapshot_key_is_rejected(tmp_path):
 def test_sugar_group_order_and_default_price_views(tmp_path, monkeypatch):
     nav = importlib.import_module("navigation")
     groups = nav.research_navigation_groups()
-    expected = ["白糖价差", "白糖持仓", "白糖基差", "白糖进口利润", "白糖天气"]
+    expected = ["白糖研究", "白糖价差", "白糖持仓", "白糖基差", "白糖进口利润", "白糖天气"]
     sugar, = (group for group in groups if group.title == "白糖")
     assert [item.label for item in sugar.items] == expected
     assert [item.label for group in groups for item in group.items if item.label in expected] == expected
