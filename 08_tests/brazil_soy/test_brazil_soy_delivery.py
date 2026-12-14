@@ -62,7 +62,7 @@ def test_host_rejects_mismatched_source_identity(tmp_path, field, value):
         host._brazil_observations(candidate, None, evidence, [])
 
 
-def test_closed_delta_schema_and_national_stage_key():
+def test_closed_delta_schema_and_national_stage_key(tmp_path):
     host, _, _ = report_data()
     identity = {"sha256": "e" * 64, "size_bytes": 10}
     delta = {"schema_version": host.SCHEMA_VERSION, "status": "CANDIDATE", "delta_id": "brazil-test-001",
@@ -75,6 +75,26 @@ def test_closed_delta_schema_and_national_stage_key():
     schema = json.loads((ROOT / "09_deploy/production_data_delivery/delta_contract.schema.json").read_text(encoding="utf-8"))
     Draft202012Validator(schema).validate(delta)
     assert host.validate_delta_document(delta) == delta
+    # Exercise the actual metadata emitted by the soybean observation validator.
+    _, report, evidence = report_data()
+    report["records"][0]["region"] = "PA"
+    path = tmp_path / "soy_weekly.json"
+    atomic_write_json(path, report)
+    observed = host._brazil_observations(path, None, evidence, [])
+    expanded = deepcopy(delta)
+    meta = expanded["domain_metadata"]
+    meta["latest_dates"] = observed["latest_dates"]
+    assert meta["latest_dates"] == {"2026/2027/PA/PLANTED": "2026-10-02"}
+    Draft202012Validator(schema).validate(expanded)
+    host.validate_delta_document(expanded)
+    meta["revision_keys"] = ["2026/2027/PA/HARVESTED/2027-01-08"]
+    assert host._brazil_revision_keys(meta["revision_keys"]) == meta["revision_keys"]
+    Draft202012Validator(schema).validate(expanded)
+    for key in ("2026/2027/XX/PLANTED", "2026/2027/PA/FLOWERING"):
+        bad = deepcopy(delta)
+        bad["domain_metadata"]["latest_dates"] = {key: "2026-10-02"}
+        with pytest.raises(host.DeltaError):
+            host.validate_delta_document(bad)
     bad = deepcopy(delta)
     bad["domain_metadata"]["latest_dates"] = {"2026/2027/MT/FLOWERING": "2026-10-02"}
     with pytest.raises(host.DeltaError, match="national"):

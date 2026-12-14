@@ -515,7 +515,7 @@ def _brazil_revision_keys(value: object) -> list[str]:
     require(type(value) is list and all(type(key) is str for key in value)
             and len(value) == len(set(value)), "Brazil revision keys are invalid")
     for key in value:
-        match = re.fullmatch(r"(20[0-9]{2})/(20[0-9]{2})/(BR|TO|MA|PI|BA|MT|MS|GO|MG|SP|PR|SC|RS)/(PLANTED|HARVESTED|EMERGENCE|VEGETATIVE|FLOWERING|GRAIN_FILLING|MATURING|STAGE_HARVEST)/([0-9]{4}-[0-9]{2}-[0-9]{2})", key)
+        match = re.fullmatch(r"(20[0-9]{2})/(20[0-9]{2})/(BR|PA|TO|MA|PI|BA|MT|MS|GO|MG|SP|PR|SC|RS)/(PLANTED|HARVESTED|EMERGENCE|VEGETATIVE|FLOWERING|GRAIN_FILLING|MATURING|STAGE_HARVEST)/([0-9]{4}-[0-9]{2}-[0-9]{2})", key)
         require(match is not None, "Brazil revision key is invalid")
         start, end, region, metric, day = match.groups()
         require(int(end) == int(start) + 1 and date(int(start), 9, 1) <= date.fromisoformat(day) <= date(int(end), 8, 31),
