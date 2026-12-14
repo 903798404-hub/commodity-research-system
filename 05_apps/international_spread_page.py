@@ -159,14 +159,18 @@ def build_seasonality_figure(metric: MetricPayload) -> go.Figure:
     return figure
 
 
-def render_international_spread_page(*, project_root: str | Path) -> None:
+def render_international_spread_page(*, project_root: str | Path,
+                                     selected_commodity: dict[str, object] | None = None) -> None:
     _inject_page_style()
     st.title(PAGE_TITLE)
     st.caption("基于 sealed canonical contracts 的全球油脂相对价值季节性研究")
+    preferred_label = selected_commodity.get("international") if selected_commodity else None
+    if preferred_label in OIL_OPTIONS:
+        st.session_state["international_spread_oil"] = preferred_label
     selected_label = st.segmented_control(
         "油种",
         options=list(OIL_OPTIONS),
-        default="棕榈油",
+        default=None if preferred_label in OIL_OPTIONS else "棕榈油",
         selection_mode="single",
         label_visibility="collapsed",
         key="international_spread_oil",

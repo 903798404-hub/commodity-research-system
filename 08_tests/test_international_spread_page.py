@@ -239,6 +239,24 @@ def test_formal_route_renders_7_15_9_charts_and_approved_title_order(
     ]
 
 
+def test_oil_shortcut_allows_switching_after_first_render(monkeypatch, tmp_path):
+    monkeypatch.setenv("PUBLIC_MARKET_DATA_RUNTIME_ROOT", str(tmp_path))
+    app = AppTest.from_string(f"""
+import sys
+sys.path.insert(0, {str(ROOT / "05_apps")!r})
+import streamlit as st
+from international_spread_page import render_international_spread_page
+render_international_spread_page(project_root=".", selected_commodity=st.session_state.pop("request", None))
+""", default_timeout=40)
+    app.session_state["request"] = {"international": "菜油"}
+    app.run()
+    assert not app.exception and app.button_group[0].value == "菜油"
+    app.run()
+    assert app.button_group[0].value == "菜油"
+    app.button_group[0].set_value("豆油").run()
+    assert not app.exception and app.button_group[0].value == "豆油"
+
+
 def test_page_source_has_no_business_formula_or_provider_coupling() -> None:
     source = PAGE_SOURCE.read_text(encoding="utf-8")
 
