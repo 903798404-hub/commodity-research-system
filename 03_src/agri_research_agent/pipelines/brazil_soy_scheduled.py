@@ -37,30 +37,38 @@ def native_growth_values(sheet, start):
         raise ValueError('CONAB native soybean chart ambiguous')
     series=charts[0].series[0]
     prefix=f"'{sheet.title}'!"
-    cat=series.cat.strRef if series.cat else None
-    val=series.val.numRef if series.val else None
-    if (cat is None or val is None or cat.f!=prefix+f'$J${start}:$J${start+5}'
-        or val.f!=prefix+f'$K${start}:$K${start+5}' or cat.strCache is None
-        or val.numCache is None or val.numCache.formatCode!='0.0%'):
+    cat = series.cat
+    val = series.val.numRef if series.val else None
+    if cat is None or val is None or val.f != prefix + f'$K${start}:$K${start+5}':
         raise ValueError('CONAB native soybean chart bindings changed')
-    if cat.strCache.ptCount!=6 or val.numCache.ptCount!=6:
-        raise ValueError('CONAB native soybean chart cache incomplete')
-    labels={p.idx:p.v for p in cat.strCache.pt};numbers={p.idx:p.v for p in val.numCache.pt}
-    if set(labels)!=set(range(6)) or set(numbers)!=set(range(6)):
-        raise ValueError('CONAB native soybean chart cache indices changed')
-    display=series.dLbls
-    if display is None or display.showVal is not True:
+    display = series.dLbls
+    if display is None or display.showVal is not True or display.numFmt not in (None, '0.0%'):
         raise ValueError('CONAB native soybean chart value labels changed')
+    expected = prefix + f'$J${start}:$J${start+5}'
+    labels = numbers = None
+    if cat.strRef is not None and cat.numRef is None:
+        sc, nc = cat.strRef.strCache, val.numCache
+        if cat.strRef.f != expected or sc is None or nc is None or nc.formatCode != '0.0%':
+            raise ValueError('CONAB native soybean chart bindings changed')
+        labels = {p.idx:p.v for p in sc.pt}
+        numbers = {p.idx:p.v for p in nc.pt}
+        if (sc.ptCount != 6 or nc.ptCount != 6 or len(sc.pt) != 6 or len(nc.pt) != 6
+                or set(labels) != set(range(6)) or set(numbers) != set(range(6))):
+            raise ValueError('CONAB native soybean chart cache incomplete')
+    elif (cat.strRef is not None or cat.numRef is None or cat.numRef.f != expected
+          or cat.numRef.numCache is not None or val.numCache is not None or display.numFmt != '0.0%'):
+        # New CONAB exports bind text categories via numRef, without caches.
+        raise ValueError('CONAB native soybean chart bindings changed')
     overrides={label.idx:label for label in display.dLbl}
     if len(overrides)!=len(display.dLbl) or not set(overrides)<=set(range(6)):
         raise ValueError('CONAB native soybean chart label indices changed')
     values={};locations={};source_total=Decimal('0')
     for index,(label,metric) in enumerate(GROWTH_STAGES):
         name=sheet.cell(start+index,10);cell=sheet.cell(start+index,11)
-        if (name.value!=label or labels[index]!=label or cell.data_type!='n'
+        if (name.value!=label or (labels is not None and labels[index]!=label) or cell.data_type!='n'
             or type(cell.value) not in (int,float) or cell.number_format!='0.0%'):
             raise ValueError('CONAB native soybean source cell changed')
-        value=Decimal(str(cell.value));cached=Decimal(str(numbers[index]))
+        value=Decimal(str(cell.value));cached=Decimal(str(numbers[index])) if numbers is not None else value
         if (not value.is_finite() or not cached.is_finite() or not 0<=value<=1
             or abs(value-cached)>Decimal('0.000000000001')):
             raise ValueError('CONAB native soybean source/cache mismatch')
@@ -140,10 +148,10 @@ def parse_growth(raw, source):
             raise ValueError('CONAB soybean growth section ambiguous')
         start, title = headers[0]; season = normalize_season(title.rsplit(' ',1)[1])
         text = ' '.join(str(sheet.cell(r,2).value or '') for r in range(start+1,start+5))
-        m = re.search(r'Semana de\s+\d+\s+a\s+(\d+)\s+de\s+(\w+)\s+de\s+(20\d{2})', text)
-        if m is None or m.group(2) not in MONTHS:
+        m = re.search(r'Semana de\s+\d+(?:\s+de\s+(?P<month>\w+)(?:\s+de\s+20\d{2})?)?\s+a\s+(\d+)\s+de\s+(\w+)\s+de\s+(20\d{2})', text)
+        if m is None or m.group(3) not in MONTHS or (m.group(1) and m.group(1) not in MONTHS):
             raise ValueError('CONAB growth cutoff missing')
-        cutoff = date(int(m.group(3)),MONTHS[m.group(2)],int(m.group(1)))
+        cutoff = date(int(m.group(4)),MONTHS[m.group(3)],int(m.group(2)))
         if sheet.title=='Fenologia das Lavouras':
             values,locations=native_growth_values(sheet,start)
         else:
@@ -157,6 +165,14 @@ def parse_growth(raw, source):
             retrieved_at=source['retrieved_at'],published_at=source['published_at']) for metric,value in values.items()]
     finally:
         book.close()
+
+
+def is_rebased_comparison(row, old):
+    if row['region'] != 'BR' or '!D' not in row['source_locator']:
+        return False
+    prior = old.get((row['season'], row['metric'], row['date']))
+    return prior is not None and ((';states=13' in row['source_locator']) !=
+                                  (';states=13' in prior['source_locator']))
 
 
 def collect(baseline_path, output, *, session=None, today=None):
@@ -185,6 +201,12 @@ def collect(baseline_path, output, *, session=None, today=None):
                 updates=parse_progress(archive/'source.json')['records']
             else:
                 updates=parse_growth(raw,source)
+            if kind == 'progress':
+                # The previous-week comparison may have been rebased on a
+                # different panel. Keep the original national publication.
+                old = {(r['season'], r['metric'], r['date']): r for r in bundle['records']
+                       if r['region'] == 'BR'}
+                updates = [r for r in updates if not is_rebased_comparison(r, old)]
             bundle,changes=merge_observations(bundle,updates)
             if changes['added']:
                 sources.append({'kind':'report',**source,'bytes_base64':base64.b64encode(raw).decode('ascii')})

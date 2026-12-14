@@ -179,3 +179,12 @@ def test_weather_uses_native_lowercase_crop_and_includes_soil_cutoff(tmp_path):
     value=reader.read('weather_IND_COTTON')
     assert value.actual=='2026-10-20' and not value.error
     assert value.extra['series_dates']['IND/cotton/state_a/precipitation']=='2026-10-21'
+
+
+def test_conab_friday_cutoff_checked_after_monday_publication():
+    monday = datetime(2026, 12, 14, 3, tzinfo=timezone.utc)
+    tuesday = datetime(2026, 12, 15, 3, tzinfo=timezone.utc)
+    for metric in ("PLANTED", "growth"):
+        rule = BY_ID["brazil_" + metric]
+        assert evaluate(rule, Observation("2026-12-04"), monday)["status"] == "CURRENT"
+        assert evaluate(rule, Observation("2026-12-04"), tuesday)["expected_check_date"] == "2026-12-11"

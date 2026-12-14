@@ -286,3 +286,22 @@ def test_excel_replay_rejects_changed_raw_source(context):
     (context.runtime_root / f"raw/canola_exports/2026-2027/{data.digest(report)}.xlsx").write_bytes(b"corrupt")
     with pytest.raises(ValueError, match="Excel source identity"):
         update.activate_local(context, candidate)
+
+
+def test_canada_migration_and_legacy_url_roundtrip(monkeypatch):
+    year = "2026-2027"
+    new, old = data.csv_urls(year)
+    assert new.startswith("https://www.canada.ca/") and old.endswith("/2026-27/gsw-shg-en.csv")
+    raw = source().replace(b"Ktonnes", b"ktonnes")
+    before = bundle((year, raw))
+    before["sources"][year]["source_url"] = old
+    data.validate_bundle(before)
+    link = new.removeprefix("https://www.canada.ca")
+    monkeypatch.setattr(update, "official_bytes", lambda *a, **kw: f'<a href="{link}">annual</a>'.encode())
+    assert update.discover_years() == [year]
+    assert data.parse_csv(raw, year)[-1]["weekly_mt"] == data.parse_csv(source(), year)[-1]["weekly_mt"]
+    for url in (new, old):
+        report = url.rsplit("/", 1)[0] + "/06-grain-stats-weekly-2026-2027.xlsx"
+        assert data.report_url_valid(report, year, 6)
+        assert not data.report_url_valid(report, year, 7)
+        assert not data.report_url_valid(report.replace("/06-", "/../06-"), year, 6)

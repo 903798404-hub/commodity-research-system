@@ -146,3 +146,31 @@ def test_unknown_or_multiple_growth_sheets_still_rejected(titles):
     raw=BytesIO();book.save(raw);book.close()
     with pytest.raises(ValueError,match='workbook layout changed'):
         parse_growth(raw.getvalue(),{})
+
+
+def test_cross_month_no_cache_requires_exact_references_and_precision():
+    from openpyxl import load_workbook
+    from openpyxl.chart.data_source import NumRef, AxDataSource
+    from agri_research_agent.pipelines.brazil_soy_scheduled import native_growth_values
+    folder = Path(__file__).parent / 'fixtures/conab-20261030'
+    source = json.loads((folder/'source.json').read_bytes())
+    book = load_workbook(folder/'growth.xlsx')
+    sheet = book.active
+    series = next(c for c in sheet._charts if 100 <= c.anchor._from.row+1 < 119).series[0]
+    series.cat = AxDataSource(numRef=NumRef(f=series.cat.strRef.f))
+    series.val.numRef.numCache = None
+    series.dLbls.numFmt = '0.0%'
+    cell = next(sheet.cell(i, 2) for i in range(97,101) if 'Semana de' in str(sheet.cell(i, 2).value))
+    cell.value = 'Semana de 31 de outubro a 6 de novembro de 2026.'
+    stream = BytesIO()
+    book.save(stream)
+    rows = parse_growth(stream.getvalue(), {**source, 'published_at': '2026-11-09'})
+    assert {r['date'] for r in rows} == {'2026-11-06'}
+    assert {r['metric'] for r in rows} == {'EMERGENCE', 'VEGETATIVE'}
+    series.dLbls.numFmt = None
+    with pytest.raises(ValueError):
+        native_growth_values(sheet,96)
+    series.dLbls.numFmt = '0.0%'
+    series.cat.numRef.f = series.val.numRef.f
+    with pytest.raises(ValueError):
+        native_growth_values(sheet,96)

@@ -302,8 +302,28 @@ def observe_tasks(state, rows, now):
     return reconcile_tasks(rows, services, timers, state.get('task_ledger', {}), now, boot_id)
 
 
+def explain_overdue_weeks(rows, now):
+    """A successful check without new business data never clears an overdue observation."""
+    scheduled = Path("/var/lib/market-data/production-data-automation/scheduled")
+    for row in rows:
+        job = {"brazil": "brazil_soy", "canola_exports": "canola_exports"}.get(row.get("job"))
+        if not job or row.get("status") != "CHECK_DUE":
+            continue
+        try:
+            receipt = read_json(protected(scheduled / (job + "-last-run.json")))
+            checked = datetime.fromisoformat(receipt["checked_at"])
+            if (receipt.get("schema_version") != "scheduled-server-result/1" or receipt["job"] != job
+                    or receipt["status"] != "NO_CHANGE" or not 0 <= (now - checked).total_seconds() <= 86400):
+                continue
+            row["extra"] = {**row.get("extra", {}), "last_check": receipt["checked_at"], "result": "NO_CHANGE"}
+            row["reason"] = "最近采集返回 NO_CHANGE，实际数据仍早于应核对日期，请核查来源和解析结果"
+        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            continue  # Retain the independent date alert even without a usable receipt.
+
+
 def publish(config, state, rows, *, failure=None):
     now = datetime.now(timezone.utc)
+    explain_overdue_weeks(rows, now)
     state.update(reconcile(rows, state, now))
     state.update(schema_version=SCHEMA, checked_at=now.isoformat(), rows=rows,
         monitor_error=failure, producer=config['producer'], retry_policy={'max_extra_attempts_per_job_per_day':3,'cooldown_minutes':60,'max_jobs_per_pass':1})

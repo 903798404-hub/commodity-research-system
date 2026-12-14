@@ -352,3 +352,16 @@ def test_periodic_monitor_refresh_reads_new_receipt_instead_of_old_argument(tmp_
     assert any('最近核验：'+expected in item.value for item in refreshed.caption)
     assert any('后台任务待处理：fgis' in item.value for item in refreshed.warning)
     assert json.loads(path.read_text(encoding='utf-8'))['rows']==rows
+
+
+def test_weekly_no_change_cannot_clear_overdue_alert(monkeypatch):
+    module = host()
+    row = dict(job="canola_exports", status="CHECK_DUE", reason="due")
+    monkeypatch.setattr(module, "protected", lambda path: path)
+    receipt = dict(schema_version="scheduled-server-result/1", job=row["job"],
+                   status="NO_CHANGE", checked_at=NOW.isoformat())
+    monkeypatch.setattr(module, "read_json", lambda path: receipt)
+    module.explain_overdue_weeks([row], NOW + timedelta(days=2))
+    assert row["reason"] == "due"
+    module.explain_overdue_weeks([row], NOW)
+    assert row["status"] == "CHECK_DUE" and "NO_CHANGE" in row["reason"]

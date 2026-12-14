@@ -8,7 +8,7 @@ import io
 from pathlib import Path
 import zlib
 
-from .data import PERIODS, crop_year, digest, parse_csv, reconcile_report, source_url, validate_bundle
+from .data import PERIODS, crop_year, digest, parse_csv, reconcile_report, csv_urls, report_url_valid, validate_bundle
 from .update import _facts
 
 EVIDENCE_SCHEMA = "canola-exports-source-evidence/1"
@@ -80,11 +80,9 @@ def decode_evidence(evidence: dict) -> dict:
         require(0 < len(raw) <= MAX_SOURCE and total <= MAX_TOTAL, "export evidence exceeds size bound")
         require(digest(raw) == item["sha256"], "export evidence byte identity differs")
         if kind == "csv":
-            require(item["source_url"] == source_url(year), "export CSV URL differs")
+            require(item["source_url"] in csv_urls(year), "export CSV URL differs")
         else:
-            prefix = source_url(year).rsplit("/", 1)[0] + "/"
-            require(type(item["source_url"]) is str and item["source_url"].startswith(prefix)
-                    and item["source_url"].endswith(".xlsx") and "/../" not in item["source_url"],
+            require(report_url_valid(item["source_url"], year),
                     "export report URL differs")
         key = kind, year, item["sha256"], item["source_url"]
         require(key not in result, "duplicate export source evidence")

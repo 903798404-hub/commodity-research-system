@@ -17,7 +17,7 @@ from filelock import FileLock
 
 from agri_research_agent.shared.atomic_storage import atomic_write_bytes, atomic_write_json
 from agri_research_agent.shared.runtime_context import RuntimeContext, RuntimeMode, assert_runtime_write
-from .data import BASE_URL, MODULE_ID, PERIODS, SCHEMA, STABLE, STATUS, digest, load_bundle, parse_csv, reconcile_report, source_url, validate_bundle
+from .data import BASE_URL, INDEX_URL, report_url_valid, MODULE_ID, PERIODS, SCHEMA, STABLE, STATUS, digest, load_bundle, parse_csv, reconcile_report, source_url, validate_bundle
 
 
 def now() -> str:
@@ -33,7 +33,7 @@ def _path(context: RuntimeContext, relative: str | Path) -> Path:
 
 
 def official_bytes(url: str, *, limit: int = 32_000_000) -> bytes:
-    if not url.startswith(BASE_URL):
+    if url != INDEX_URL and not url.startswith(BASE_URL):
         raise ValueError("nonofficial CGC URL")
     with requests.Session() as session:
         retry = Retry(total=2, backoff_factor=1, status_forcelist=(429, 502, 503, 504), allowed_methods={"GET"})
@@ -52,18 +52,20 @@ def official_bytes(url: str, *, limit: int = 32_000_000) -> bytes:
     return bytes(payload)
 
 
+def directory_links():
+    soup = BeautifulSoup(official_bytes(INDEX_URL, limit=2_000_000), "html.parser")
+    for link in soup.select("a[href]"):
+        target = urljoin(INDEX_URL, link["href"])
+        if target.startswith(BASE_URL):
+            yield target
+
+
 def discover_years() -> list[str]:
     years = set()
-    for url in (BASE_URL, BASE_URL + "archived.html"):
-        soup = BeautifulSoup(official_bytes(url, limit=2_000_000), "html.parser")
-        for link in soup.select("a[href]"):
-            target = urljoin(url, link["href"])
-            match = re.fullmatch(re.escape(BASE_URL) + r"(20\d{2})-(\d{2})/gsw-shg-en.csv", target)
-            if match:
-                start = int(match[1])
-                year = f"{start}-{start+1}"
-                if target == source_url(year):
-                    years.add(year)
+    for target in directory_links():
+        match = re.fullmatch(re.escape(BASE_URL) + r"(20\d{2}-20\d{2})/grain-stats-weekly-\1\.csv", target)
+        if match and target == source_url(match[1]):
+            years.add(match[1])
     if not years:
         raise ValueError("official directory has no annual CGC CSV links")
     return sorted(years, reverse=True)
@@ -71,13 +73,10 @@ def discover_years() -> list[str]:
 
 def missing_reports(downloads: dict[str, bytes]) -> dict:
     links = {}
-    for directory in (BASE_URL, BASE_URL + "archived.html"):
-        soup = BeautifulSoup(official_bytes(directory, limit=2_000_000), "html.parser")
-        for link in soup.select("a[href]"):
-            url = urljoin(directory, link["href"])
-            match = re.fullmatch(re.escape(BASE_URL) + r"(20\d{2})-(\d{2})/(\d{2})-grain-stats-weekly-(20\d{2})-(20\d{2}).xlsx", url)
-            if match and match[1] == match[4] and match[2] == match[5][-2:]:
-                links[(f"{match[4]}-{match[5]}", int(match[3]))] = url
+    for url in directory_links():
+        match = re.fullmatch(re.escape(BASE_URL) + r"(20\d{2}-20\d{2})/(\d{2})-grain-stats-weekly-\1\.xlsx", url)
+        if match and match[1] in downloads and report_url_valid(url, match[1]):
+            links[(match[1], int(match[2]))] = url
     reports = {}
     for year, raw in downloads.items():
         for row in parse_csv(raw, year):

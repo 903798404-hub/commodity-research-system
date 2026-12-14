@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from agri_research_agent.pipelines.brazil_soy import (
-    METRICS, REGIONS, SOURCE_URL, STAGES, STABLE_RELATIVE_PATH, compare_metric,
+    METRICS, progress_regions, SOURCE_URL, STAGES, STABLE_RELATIVE_PATH, compare_metric,
     comparison_table, current_season, load_bundle, observations_frame, regional_comparison_table,
     seasonal_figure, sha256_file, area_share,
 )
@@ -63,18 +63,19 @@ def _history_years(frame: pd.DataFrame, season: str, key: str) -> list[str]:
 
 
 def _progress_tab(frame: pd.DataFrame, metric: str, label: str, season: str, area_reference: dict | None) -> None:
+    region_names = progress_regions(frame, metric, season)
     st.subheader(label)
     dates = frame.loc[(frame["season"] == season) & (frame["metric"] == metric), "date"]
     if dates.empty:
         st.info(f"{season}季暂无已核实的{label}；下方曲线可查看往季。")
     else:
-        st.caption(f"数据截至：{dates.max():%Y-%m-%d} · 全国与主要12州")
+        st.caption(f"数据截至：{dates.max():%Y-%m-%d} · {region_names['BR']}")
     overview = regional_comparison_table(frame, metric, season)
     _table(overview)
     stale = overview.loc[overview["最新"].isna() & (overview["日期"] != "—")]
     if not stale.empty:
         st.caption("本期缺报，最新列留空：" + "；".join(f"{row['地区']}最近观测为{row['日期']}" for _, row in stale.iterrows()))
-    st.caption("全国汇总直接采用 CONAB 主要12州合计口径，面积覆盖率以当期报告为准。最新列只展示本期观测；日期较早的州不沿用旧值。")
+    st.caption("全国汇总直接采用 CONAB 当周原报值。2026年11月13日起新增帕拉州，由12州增至13州，跨期比较需留意口径变化。最新列只展示本期观测；日期较早的州不沿用旧值。")
     st.caption("数值为%；较上季、较均值为百分点。较均值红色表示高于、蓝色表示低于，不能直接判断单产或价格方向。")
     st.caption(MATCHING_NOTE + "表格官方参考均值与图中的历史计算均值分开标示。")
     st.subheader("全国与各州历史对比")
@@ -83,14 +84,14 @@ def _progress_tab(frame: pd.DataFrame, metric: str, label: str, season: str, are
                    f"面积表发布于{area_reference['published_at']}。全国覆盖率采用当期周报口径；面积参考不随历史季切换，不用于重算进度。")
     extra = _history_years(frame, season, f"brazil-years-{metric}")
     with st.container(key="brazil-history-charts"):
-        regions = list(REGIONS)
+        regions = list(region_names)
         for offset in range(0, len(regions), 3):
             for column, region in zip(st.columns(3, gap="small"), regions[offset:offset + 3]):
                 with column:
-                    title = '全国汇总' if region == 'BR' else REGIONS[region]
+                    title = '全国汇总' if region == 'BR' else region_names[region]
                     if region == 'BR':
-                        title += " :gray[（CONAB主要12州）]"
-                    elif area_reference:
+                        title += f" :gray[{region_names[region].removeprefix('全国汇总')}]"
+                    elif area_reference and region in area_reference["state_areas"]:
                         title += f" :gray[（面积占比{area_share(area_reference, region):.1f}%）]"
                     else:
                         title += " :gray[（面积占比待核实）]"
@@ -139,7 +140,7 @@ def _growth_tab(frame: pd.DataFrame, season: str) -> None:
 
 def render_brazil_soy_page() -> None:
     st.title("巴西大豆种植与生长")
-    st.caption("播种、收割分别查看全国及主要12州的同期对比；生长阶段仅为全国数据。按作物季比较历史进度。")
+    st.caption("播种、收割分别查看全国及各报告州的同期对比；生长阶段仅为全国数据。按作物季比较历史进度。")
     path = data_path()
     if not path.is_file():
         st.info("巴西历史数据尚未导入。")
@@ -180,12 +181,12 @@ def render_brazil_soy_page() -> None:
             st.caption(f"面积参考仅作州规模说明；{reference['source_locator']}；文件SHA256：{reference['source_sha256']}")
         audit = []
         for metric, label in (METRICS | STAGES).items():
-            for region in (REGIONS if metric in METRICS else {"BR": REGIONS["BR"]}):
+            for region, region_name in (progress_regions(frame, metric, season) if metric in METRICS else {"BR": "全国汇总"}).items():
                 item = compare_metric(frame, region, metric, season)
                 current = item["current"]
                 if not current:
                     continue
-                audit.append({"指标": label, "地区": REGIONS[region], "作物季": season, "数据日期": current["date"].strftime("%Y-%m-%d"),
+                audit.append({"指标": label, "地区": region_name, "作物季": season, "数据日期": current["date"].strftime("%Y-%m-%d"),
                     "日期依据": "历史文件日期" if current["date_basis"] == "workbook_date" else "报告统计截止日",
                     "发布日期": current["published_at"] or "未逐期核实", "来源链接": current["source_url"],
                     "原始位置": current["source_locator"], "文件SHA256": current["source_sha256"],

@@ -72,3 +72,18 @@ def test_unmounted_store_is_rejected_instead_of_substituting_another_source():
     with pytest.raises(ValueError,match='outside'):
         host.worker_environment({'container_data_root':'/runtime/01_data'},
             {'PUBLIC_DATA_SERVER_STORE_ROOT':'/unmounted/other-source'})
+
+
+def test_precompute_reuses_verified_monitor_reader(tmp_path):
+    from types import SimpleNamespace
+    config = dict(producer={'commit': '1'*40}, reader_id='a'*64, image_id='b'*64,
+                  inputs={'data': '/approved'}, data_disk_uuid='id')
+    binding = SimpleNamespace(CONFIG_ROOT=tmp_path, load_config=lambda path: dict(config))
+    for reader in ('a'*64, 'c'*64):
+        config['reader_id'] = reader
+        value = host.reader_config(binding, tmp_path/'reader.json')
+        assert value['reader_id'] == reader and value['data_root'] == '/approved'
+    binding.load_config = lambda path: pytest.fail("must not use monitor for other roots")
+    binding.protected = lambda *args: 'legacy'
+    binding.read_json = lambda value: value
+    assert host.reader_config(binding, tmp_path/'other'/'legacy.json') == 'legacy'

@@ -81,7 +81,7 @@ def worker(output):
     bundle=brazil.load_bundle(brazil_path);frame=brazil.observations_frame(bundle)
     extra=[s for s in sorted(set(frame['season'])-{season},reverse=True) if '2022/2023'<=s<season]
     for metric in ['PLANTED','HARVESTED']:
-        for region in brazil.REGIONS:brazil_page.seasonal_figure(frame,region,metric,season,extra)
+        for region in brazil.progress_regions(frame,metric,season):brazil_page.seasonal_figure(frame,region,metric,season,extra)
     for metric in brazil.STAGES:brazil_page.seasonal_figure(frame,'BR',metric,season,extra)
     after=resolve_public_basis_current_identity(basis_root)
     if (after.release_id,after.manifest_sha256)!=(before.release_id,before.manifest_sha256) or brazil.sha256_file(brazil_path)!=brazil_sha:
@@ -96,8 +96,18 @@ def host_module():
     host=importlib.util.module_from_spec(spec);spec.loader.exec_module(host);return host
 
 
+def reader_config(host, path):
+    """Share the approved monitor binding across deployments, without auto-trusting a name."""
+    if Path(path).parent != host.CONFIG_ROOT:
+        return host.read_json(host.protected(path, CONFIG_ROOT))
+    monitor = host.load_config(path)
+    return {**{k: monitor[k] for k in ("reader_id", "image_id", "producer", "data_disk_uuid")},
+            "schema_version": "page-precompute-config/1", "data_root": monitor["inputs"]["data"],
+            "container_data_root": "/runtime/01_data"}
+
+
 def config_value(host,path):
-    config=host.read_json(host.protected(path,CONFIG_ROOT))
+    config=reader_config(host,path)
     if set(config)!={'schema_version','producer','image_id','reader_id','data_root','container_data_root','data_disk_uuid'} or config['schema_version']!='page-precompute-config/1':
         raise ValueError('Precompute config invalid')
     if config['container_data_root']!='/runtime/01_data':raise ValueError('Precompute container data scope differs')

@@ -18,11 +18,13 @@ SCHEMA = "canola-exports/1"
 MODULE_ID = "canola-exports"
 STABLE = Path("processed/canola_exports/weekly.json")
 STATUS = Path("update_status/canola_exports.json")
-BASE_URL = "https://www.grainscanada.gc.ca/en/grain-research/statistics/grain-statistics-weekly/"
+INDEX_URL = "https://www.canada.ca/en/grain-commission/services/statistics/grain-statistics-weekly.html"
+BASE_URL = "https://www.canada.ca/content/dam/cgc-ccg/documents/statistiques-statistics/grain-statistics-weekly/"
+LEGACY_URL = "https://www.grainscanada.gc.ca/en/grain-research/statistics/grain-statistics-weekly/"
 PORTS = {"Vancouver", "Prince Rupert", "Churchill", "Thunder Bay", "Bay & Lakes", "St. Lawrence"}
 PERIODS = {"Current Week": "weekly_mt", "Crop Year": "cumulative_mt"}
 HEADER = {"Crop Year": "crop_year", "Grain Week": "grain_week",
-          "Week Ending Date": "week_ending_date", "Region": "region"}
+          "Week Ending Date": "week_ending_date", "Region": "region", "ktonnes": "Ktonnes"}
 
 
 def digest(payload: bytes) -> str:
@@ -31,7 +33,22 @@ def digest(payload: bytes) -> str:
 
 def source_url(year: str) -> str:
     crop_year(year)
-    return f"{BASE_URL}{year[:4]}-{year[-2:]}/gsw-shg-en.csv"
+    return f"{BASE_URL}{year}/grain-stats-weekly-{year}.csv"
+
+
+def csv_urls(year: str) -> tuple[str, str]:
+    return source_url(year), f"{LEGACY_URL}{year[:4]}-{year[-2:]}/gsw-shg-en.csv"
+
+
+def report_url_valid(url: str, year: str, week: int | None = None) -> bool:
+    if not isinstance(url, str):
+        return False
+    for csv_url in csv_urls(year):
+        directory = csv_url.rsplit("/", 1)[0]
+        match = re.fullmatch(re.escape(directory) + rf"/([0-9]{{2}})-grain-stats-weekly-{year}\.xlsx", url)
+        if match and 1 <= int(match[1]) <= 53 and week in (None, int(match[1])):
+            return True
+    return False
 
 
 def crop_year(value: str) -> int:
@@ -151,8 +168,7 @@ def report_values(payload: bytes, year: str, week: int) -> dict:
 
 
 def reconcile_report(records: list[dict], year: str, week: int, url: str, raw: bytes) -> None:
-    prefix = source_url(year).rsplit("/", 1)[0] + "/"
-    if not url.startswith(prefix) or not url.endswith(".xlsx") or "/../" in url:
+    if not report_url_valid(url, year, week):
         raise ValueError("nonofficial crop-year report URL")
     record = next(r for r in records if r["grain_week"] == week)
     values = report_values(raw, year, week)
@@ -181,7 +197,7 @@ def validate_bundle(bundle: dict) -> dict:
         if not date(start, 8, 1) <= ending <= date(start + 1, 8, 7):
             raise ValueError("invalid bundle date")
         source = sources[year]
-        if source["source_url"] != source_url(year) or source["sha256"] != item["source_sha256"]:
+        if source["source_url"] not in csv_urls(year) or source["sha256"] != item["source_sha256"]:
             raise ValueError("bundle source identity mismatch")
         if not re.fullmatch("[0-9a-f]{64}", source["sha256"]):
             raise ValueError("invalid source digest")
@@ -193,8 +209,7 @@ def validate_bundle(bundle: dict) -> dict:
                 raise ValueError("invalid export value")
         evidence = item.get("report_evidence")
         if evidence is not None:
-            prefix = source_url(year).rsplit("/", 1)[0] + "/"
-            if (not evidence["source_url"].startswith(prefix) or not evidence["source_url"].endswith(".xlsx")
+            if (not report_url_valid(evidence["source_url"], year, item["grain_week"])
                     or not re.fullmatch("[0-9a-f]{64}", evidence["sha256"])):
                 raise ValueError("invalid report evidence identity")
             for metric, cell in evidence["cells"].items():

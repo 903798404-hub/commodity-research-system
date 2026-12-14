@@ -260,3 +260,31 @@ def test_official_parser_uses_cell_cutoff_current_season_and_references(tmp_path
     report.write_bytes(b"tampered")
     with pytest.raises(ValueError, match="identity"):
         update.parse_progress(tmp_path / "source.json")
+
+
+def test_pará_panel_keeps_prior_national_publication(tmp_path):
+    from openpyxl import load_workbook
+    from agri_research_agent.pipelines.brazil_soy_scheduled import is_rebased_comparison
+    path = tmp_path / "report.bin"
+    make_official(path)
+    with path.open("rb") as stream:
+        book = load_workbook(stream)
+    ws = book.active
+    ws.insert_rows(7)
+    ws["B7"], ws["D7"], ws["E7"], ws["B20"] = "Pará", .10, .20, "13 estados"
+    book.save(path)
+    info = dict(source_url=soy.SOURCE_URL, sha256=soy.sha256_file(path), retrieved_at=STAMP, published_at="2026-10-05")
+    atomic_write_json(tmp_path / "source.json", info)
+    bundle = update.parse_progress(tmp_path / "source.json")
+    national = [r for r in bundle["records"] if r["region"] == "BR"]
+    old = {(r["season"], r["metric"], r["date"]): {"source_locator": "Progresso de safra!E19"} for r in national}
+    assert [is_rebased_comparison(r, old) for r in national] == [True, False]
+    assert not is_rebased_comparison(national[0], {k: national[0] for k in old})
+    assert [r["value"] for r in bundle["records"] if r["region"] == "PA"] == [10, 20]
+    regions = soy.progress_regions(soy.observations_frame(bundle), "PLANTED", "2026/2027")
+    assert len(regions) == 14 and "13州" in regions["BR"]
+    ws["B20"] = "12 estados"
+    book.save(path)
+    atomic_write_json(tmp_path / "source.json", {**info, "sha256": soy.sha256_file(path)})
+    with pytest.raises(ValueError, match="coverage"):
+        update.parse_progress(tmp_path / "source.json")

@@ -152,13 +152,17 @@ def parse_progress(source: Path) -> dict:
                 dates = rows[index + 5]
                 if not all(isinstance(dates[c].value, datetime) for c in (2, 3, 4)):
                     raise ValueError("CONAB cutoff cells are not dates")
-                region_rows = rows[index + 6:index + 19]
-                if len(region_rows) != 13 or [str(r[1].value).strip() for r in region_rows[:12]] != list(STATE_NAMES):
+                expanded = str(rows[index + 6][1].value).strip() == "Pará"
+                names = ("Pará", *STATE_NAMES) if expanded else STATE_NAMES
+                codes = ("PA", *STATES) if expanded else STATES
+                count = len(names)
+                region_rows = rows[index + 6:index + 7 + count]
+                if len(region_rows) != count + 1 or tuple(str(r[1].value).strip() for r in region_rows[:-1]) != names:
                     raise ValueError("CONAB state ordering changed")
-                if not re.fullmatch(r"12\s+estados", str(region_rows[-1][1].value).strip(), re.IGNORECASE):
+                if not re.fullmatch(rf"{count}\s+estados", str(region_rows[-1][1].value).strip(), re.IGNORECASE):
                     raise ValueError("CONAB aggregate coverage changed")
                 for row_offset, region_row in enumerate(region_rows):
-                    region = STATES[row_offset] if row_offset < 12 else "BR"
+                    region = codes[row_offset] if row_offset < count else "BR"
                     source_row = index + 7 + row_offset
                     for column in (3, 4):
                         cell = region_row[column]
@@ -176,7 +180,7 @@ def parse_progress(source: Path) -> dict:
                                 "locator": f"{ws.title}!C{source_row},F{source_row}"}
                         records.append(observation(season, region, metric, dates[column].value.date(), cell.value * 100,
                             source_url=info["source_url"], source_sha256=info["sha256"],
-                            locator=f"{ws.title}!{'DE'[column - 3]}{source_row};cutoff={'DE'[column - 3]}{index + 6}",
+                            locator=f"{ws.title}!{'DE'[column - 3]}{source_row};cutoff={'DE'[column - 3]}{index + 6}" + (";states=13" if expanded else ""),
                             retrieved_at=info["retrieved_at"], published_at=info["published_at"], reference=reference))
         finally:
             wb.close()

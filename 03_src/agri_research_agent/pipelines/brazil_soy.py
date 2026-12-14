@@ -25,7 +25,22 @@ REGIONS = {"BR": "全国汇总（CONAB主要12州）", "TO": "托坎廷斯 TO", 
            "PI": "皮奥伊 PI", "BA": "巴伊亚 BA", "MT": "马托格罗索 MT",
            "MS": "南马托格罗索 MS", "GO": "戈亚斯 GO", "MG": "米纳斯吉拉斯 MG",
            "SP": "圣保罗 SP", "PR": "巴拉那 PR", "SC": "圣卡塔琳娜 SC", "RS": "南里奥格兰德 RS"}
-STATES = tuple(REGIONS)[1:]
+STATES = tuple(REGIONS)[1:]  # Fixed legacy workbook and area-reference columns.
+REPORT_REGIONS = {**REGIONS, "PA": "帕拉 PA"}
+
+
+def progress_regions(frame, metric, season):
+    current = frame.loc[(frame["season"] == season) & (frame["metric"] == metric)]
+    expanded = current.loc[current.region.eq("BR") & current.date.eq(current.date.max()),
+                           "source_locator"].str.contains(";states=13", regex=False).any()
+    regions = dict(REPORT_REGIONS)
+    if expanded:
+        regions["BR"] = "全国汇总（CONAB主要13州）"
+    if not current.region.eq("PA").any():
+        del regions["PA"]
+    return regions
+
+
 STATE_NAMES = ("Tocantins", "Maranhão", "Piauí", "Bahia", "Mato Grosso", "Mato Grosso do Sul",
                "Goiás", "Minas Gerais", "São Paulo", "Paraná", "Santa Catarina", "Rio Grande do Sul")
 METRICS = {"PLANTED": "播种进度", "HARVESTED": "收割进度"}
@@ -99,7 +114,7 @@ def validate_bundle(bundle: dict, *, today: date | None = None) -> dict:
         day = date.fromisoformat(item["date"])
         if item["date"] != day.isoformat() or not date(start, 9, 1) <= day <= min(today, date(start + 1, 8, 31)):
             raise ValueError("observation outside crop season or in the future")
-        if item["region"] not in REGIONS or item["metric"] not in METRICS | STAGES:
+        if item["region"] not in REPORT_REGIONS or item["metric"] not in METRICS | STAGES:
             raise ValueError("unknown region or metric")
         if item["metric"] in STAGES and item["region"] != "BR":
             raise ValueError("growth stages are national only")
@@ -282,7 +297,7 @@ def import_workbook(path: Path) -> dict:
         wb.close()
     if sha256_file(path) != identity:
         raise ValueError("source workbook changed during import")
-    notes.extend(["历史日期来自用户文件，发布日期未经逐期核实。", "全国汇总沿用原始数据；官方更新覆盖主要12州，约96%面积。",
+    notes.extend(["历史日期来自用户文件，发布日期未经逐期核实。", "全国汇总沿用原始数据；官方更新覆盖范围以当期报告为准。",
                   "全国阶段使用原始D:I分布；未导入累计公式，也未把缺失出苗转成零。"])
     return validate_bundle({"schema_version": SCHEMA, "generated_at": retrieved, "records": records, "import_notes": notes})
 
@@ -354,7 +369,7 @@ def regional_comparison_table(frame: pd.DataFrame, metric: str, season: str) -> 
     dates = frame.loc[(frame["season"] == season) & (frame["metric"] == metric), "date"]
     cutoff = dates.max() if not dates.empty else None
     rows = []
-    for region, name in REGIONS.items():
+    for region, name in progress_regions(frame, metric, season).items():
         comparison = compare_metric(frame, region, metric, season)
         current, last, mean = comparison["current"], comparison["last_season"], comparison["mean"]
         fresh = current is not None and current["date"] == cutoff

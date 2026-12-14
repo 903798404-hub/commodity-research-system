@@ -183,7 +183,10 @@ class Reader:
         if identity == "canola_exports":
             from agri_research_agent.canola_exports.data import load_bundle
             bundle = load_bundle(root / "processed/canola_exports/weekly.json")
-            return Observation(last_date(row["week_ending"] for row in bundle["records"]))
+            rows = bundle["records"]
+            complete = [r for r in rows if r["weekly_mt"] is not None and r["cumulative_mt"] is not None]
+            return Observation(last_date(r["week_ending"] for r in complete),
+                               extra={"latest_report": last_date(r["week_ending"] for r in rows)})
         if identity.startswith("brazil_"):
             from agri_research_agent.pipelines.brazil_soy import load_bundle, current_season
             bundle = self.cached("brazil", lambda: load_bundle(root / "processed/brazil_soy/soy_weekly.json"))
@@ -191,7 +194,12 @@ class Reader:
             frame = frame.loc[frame.season.eq(current_season(self.now.astimezone(SHANGHAI).date()))]
             metric = identity[7:]
             frame = frame.loc[~frame.metric.isin(["PLANTED", "HARVESTED"])] if metric == "growth" else frame.loc[frame.metric.eq(metric)]
-            return grouped_dates(frame, ["region", "metric"], "date")
+            observed = grouped_dates(frame, ["region", "metric"], "date")
+            # A stage disappears once its label is hidden. National report
+            # freshness follows the report, keeping every component date.
+            if metric == "growth":
+                return Observation(last_date(frame.date), extra=observed.extra)
+            return observed
         if identity.startswith("canada_"):
             from agri_research_agent.pipelines.canada_canola import load_bundle
             bundle = self.cached("canada", lambda: load_bundle(root / "processed/canada_canola/canola_weekly.json"))
