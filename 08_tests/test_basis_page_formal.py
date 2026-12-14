@@ -49,6 +49,29 @@ def _formal_public_current_rows() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def test_basis_quick_link_is_consumed_once(mock_public_basis_current):
+    mock_public_basis_current(_formal_public_current_rows(), {
+        "release_id": "required-test-current", "manifest_sha256": "a" * 64,
+        "schema_version": "domestic-basis-current/4",
+    })
+    app = AppTest.from_string(f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(PROJECT_ROOT / "05_apps")!r})
+import streamlit as st
+from basis_page import render_basis_page
+render_basis_page(Path("current"), selected_commodity=st.session_state.pop("request", None))
+""", default_timeout=40)
+    app.session_state["request"] = {"basis": "棕榈油"}
+    app.run()
+    assert not app.exception and app.selectbox(key="basis_matrix_commodity").value == "棕榈油"
+    app.selectbox(key="basis_matrix_commodity").select("豆粕").run()
+    assert app.selectbox(key="basis_matrix_commodity").value == "豆粕"
+    app.session_state["request"] = {"basis": "菜油"}
+    app.run()
+    assert app.selectbox(key="basis_matrix_commodity").value == "菜油"
+
+
 @pytest.mark.parametrize("nutstore", [False, True])
 def test_basis_page_uses_formal_database_and_renders_modules(
     monkeypatch: pytest.MonkeyPatch,

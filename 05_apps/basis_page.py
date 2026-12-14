@@ -385,6 +385,10 @@ def _filter_selector(
 ) -> str:
     selectable = ["全部", *options] if include_all else options
     preferred_value = preferred if preferred in selectable else selectable[0]
+    requested = st.session_state.pop("hub_default_" + key, None)
+    if requested is not None and requested in selectable:
+        st.session_state.pop(key, None)
+        preferred_value = requested
     retained_value = st.session_state.get(key, preferred_value)
     # A remounted hidden widget must receive the retained selection as its default
     # too, otherwise the browser can display All while the server filters one item.
@@ -920,7 +924,8 @@ def load_basis_page_data(
     return load_shared_basis_current(public_current_root)
 
 
-def render_basis_page(public_current_root: Path, *, default_tab: str | None = None) -> None:
+def render_basis_page(public_current_root: Path, *, default_tab: str | None = None,
+                      selected_commodity: dict[str, object] | None = None) -> None:
     st.markdown(
         "<h1 style='text-align:center;'>国内基差研究</h1>",
         unsafe_allow_html=True,
@@ -931,6 +936,13 @@ def render_basis_page(public_current_root: Path, *, default_tab: str | None = No
     except (PublicBasisCurrentError, OSError, ValueError, KeyError):
         st.warning("Formal Public Basis Current 暂不可用。")
         return
+
+    # Apply a hub quick-link only when the formal artifact actually contains
+    # that product; otherwise the ordinary page defaults remain untouched.
+    preferred_commodity = selected_commodity.get("basis") if selected_commodity else None
+    if preferred_commodity and preferred_commodity in set(data.get("commodity", ())):
+        for key in ("basis_matrix_commodity", "cash_matrix_commodity", "spread_matrix_commodity_a"):
+            st.session_state["hub_default_" + key] = preferred_commodity
 
     try:
         summary = load_shared_basis_summary(
