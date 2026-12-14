@@ -10,7 +10,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from agri_research_agent.canola_exports.data import BASE_URL, STABLE, STATUS, digest, load_bundle, page_payload
+from agri_research_agent.canola_exports.data import INDEX_URL, STABLE, STATUS, digest, load_bundle, page_payload
 from agri_research_agent.shared.chart_style import CURRENT_YEAR_COLOR, GRID_COLOR, historical_year_color
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -174,7 +174,7 @@ def render_canola_exports_page() -> None:
         if issues:
             st.warning(f"原始 CSV 有 {len(issues)} 个周记录存在缺值或日期异常；保留原值，按官方作物周比较。")
             st.dataframe(pd.DataFrame(issues), hide_index=True, width="stretch")
-        st.markdown(f"[CGC 周报]({BASE_URL}) · [历史年度]({BASE_URL}archived.html)")
+        st.markdown(f"[CGC 周报及历史年度]({INDEX_URL})")
         st.dataframe(pd.DataFrame([{"作物年度": year, **source} for year, source in bundle["sources"].items()]),
                      hide_index=True, width="stretch")
         frame = pd.DataFrame(bundle["records"])

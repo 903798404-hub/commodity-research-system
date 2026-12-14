@@ -98,9 +98,22 @@ def host_module():
 
 def reader_config(host, path):
     """Share the approved monitor binding across deployments, without auto-trusting a name."""
-    if Path(path).parent != host.CONFIG_ROOT:
-        return host.read_json(host.protected(path, CONFIG_ROOT))
-    monitor = host.load_config(path)
+    binding = host.read_json(host.protected(path, CONFIG_ROOT))
+    if binding.get("schema_version") != "page-precompute-monitor/1":
+        return binding
+    if set(binding) != {"schema_version", "image_id", "producer", "data_disk_uuid", "data_root"}:
+        raise ValueError("Precompute monitor binding invalid")
+    # The dispatcher hashes this binding; the monitor itself hashes the
+    # dispatcher. Resolve its active config without a circular file digest.
+    unit = host.command(["systemctl", "show", "market-data-page-monitor.service",
+                         "--property=ExecStart", "--value"]).decode("utf-8", "strict")
+    paths = re.findall(r" --config (/etc/market-data/page-monitor/[A-Za-z0-9_.-]+\.json)(?=\s|$)", unit)
+    if len(paths) != 1 or unit.count(" --config ") != 1:
+        raise ValueError("Active monitor configuration ambiguous")
+    monitor = host.load_config(paths[0])
+    if (any(binding[k] != monitor[k] for k in ("image_id", "producer", "data_disk_uuid"))
+            or monitor["inputs"]["data"] != binding["data_root"]):
+        raise ValueError("Active monitor release differs from precompute binding")
     return {**{k: monitor[k] for k in ("reader_id", "image_id", "producer", "data_disk_uuid")},
             "schema_version": "page-precompute-config/1", "data_root": monitor["inputs"]["data"],
             "container_data_root": "/runtime/01_data"}

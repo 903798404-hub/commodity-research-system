@@ -78,12 +78,20 @@ def test_precompute_reuses_verified_monitor_reader(tmp_path):
     from types import SimpleNamespace
     config = dict(producer={'commit': '1'*40}, reader_id='a'*64, image_id='b'*64,
                   inputs={'data': '/approved'}, data_disk_uuid='id')
-    binding = SimpleNamespace(CONFIG_ROOT=tmp_path, load_config=lambda path: dict(config))
+    approved = {k: config[k] for k in ("image_id", "producer", "data_disk_uuid")}
+    approved.update(schema_version="page-precompute-monitor/1", data_root="/approved")
+    unit = b"argv[]=python run.py --config /etc/market-data/page-monitor/reader.json --retry"
+    binding = SimpleNamespace(protected=lambda path, parent: path, read_json=lambda p: approved,
+                              command=lambda args: unit, load_config=lambda path: dict(config))
     for reader in ('a'*64, 'c'*64):
         config['reader_id'] = reader
         value = host.reader_config(binding, tmp_path/'reader.json')
         assert value['reader_id'] == reader and value['data_root'] == '/approved'
-    binding.load_config = lambda path: pytest.fail("must not use monitor for other roots")
-    binding.protected = lambda *args: 'legacy'
-    binding.read_json = lambda value: value
-    assert host.reader_config(binding, tmp_path/'other'/'legacy.json') == 'legacy'
+    config["image_id"] = "d"*64
+    with pytest.raises(ValueError, match="release differs"):
+        host.reader_config(binding, tmp_path/'reader.json')
+    unit += b" --config /tmp/other.json"
+    with pytest.raises(ValueError, match="ambiguous"):
+        host.reader_config(binding, tmp_path/'reader.json')
+    binding.read_json = lambda p: {"schema_version": "page-precompute-config/1"}
+    assert host.reader_config(binding, tmp_path/'legacy.json')["schema_version"] == "page-precompute-config/1"
