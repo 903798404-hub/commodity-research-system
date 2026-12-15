@@ -53,6 +53,32 @@ def authorize_write(path):
             raise ValueError("白糖利润保存需要有效的工作台服务写入权限") from None
 
 
+def czapp_settlements(data_root, as_of):
+    """Read only the verified foreign release already used by the spread dashboard."""
+    from agri_research_agent.application.sugar_spreads import load_quotes, resolve_server_quotes
+    from .model import MONTH_CODES
+    import math
+    path = resolve_server_quotes(data_root).get('foreign')
+    if path is None:
+        return {}
+    result = {}
+    months = 'january february march april may june july august september october november december'.split()
+    for q in load_quotes(path, as_of=as_of):
+        if (q.provider, q.price_type) != ('Czapp', 'settlement') or not q.contract.startswith('SB'):
+            continue
+        day = q.trade_date
+        suffix = 'th' if 11 <= day.day <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(day.day % 10, 'th')
+        url = ('https://www.czapp.com/analyst-insights/daily-market-price-updates-and-commentary-'
+               f'{day.day}{suffix}-{months[day.month - 1]}-{day.year}/')
+        price = float(q.price)
+        if q.source_url != url or not math.isfinite(price) or price <= 0:
+            raise ValueError('Czapp 原糖结算价或报告日期不符')
+        code = 'SB' + MONTH_CODES[int(q.contract[-2:])] + q.contract[4:6]
+        result[day, code] = dict(price=price, quote_date=day.isoformat(), source_url=url,
+                                 snapshot_sha256=path.name.split('.')[0])
+    return result
+
+
 def monthly_capture_enabled():
     # Source requests are read-only. Preserve existing server's explicit enable boundary.
     return not deployed() or os.getenv('SUGAR_IMPORT_ALLOW_CAPTURE') == '1'

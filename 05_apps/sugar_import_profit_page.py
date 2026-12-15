@@ -61,6 +61,9 @@ def monthly_html(rows, country='巴西', day=''):
     from soybean_margin_page import _cell
     css = (Path(__file__).parent / 'soybean_margin_assets/tables.css').read_text(encoding='utf-8')
     frame = monthly_table(rows).drop(columns=['原糖口径', '汇率口径', '汇率日期', '郑糖日期'])
+    for i, r in enumerate(rows):
+        if r.get('settlement_url'):
+            frame.at[i, '原糖价格日期'] += ' · Czapp 结算价'
     result = f'<style>{css}</style><section class="panel"><header>中国进口白糖盘面利润 · {escape(country)}<small>{escape(str(day))} · 元/吨</small></header><div class="scroll"><table class="terminal-table"><thead><tr>'
     result += ''.join('<th>' + escape(c) + '</th>' for c in frame.columns) + '</tr></thead><tbody>'
     for row in frame.to_dict('records'):
@@ -71,7 +74,7 @@ def monthly_html(rows, country='巴西', day=''):
             else: text = _cell(value, profit='利润' in key)
             cells.append('<td>' + text + '</td>')
         result += '<tr>' + ''.join(cells) + '</tr>'
-    return result + '</tbody></table></div><footer>原糖与升贴水：美分/磅；海运费：美元/吨；成本、利润：元/吨。进口利润 = 对应郑糖合约价格 − 进口加工后成本。<br>原糖最新价不可用时采用同一合约最近7天已收盘日线，实际交易日见“原糖价格日期”；收盘价不代表实时价格。<br>保险、利息、手续费、税率与加工费见下方固定参数；缺少报价或具体合约行情时留空。</footer></section>'
+    return result + '</tbody></table></div><footer>原糖与升贴水：美分/磅；海运费：美元/吨；成本、利润：元/吨。进口利润 = 对应郑糖合约价格 − 进口加工后成本。<br>原糖最新价不可用时采用同一合约最近7天已收盘日线，实际交易日见“原糖价格日期”；收盘价不代表实时价格。若归档无原糖价格，仅用对应交易日、同合约的 Czapp 结算价补算，并在日期旁标注。<br>保险、利息、手续费、税率与加工费见下方固定参数；缺少报价或具体合约行情时留空。</footer></section>'
 
 
 def _freight_grid(rows):
@@ -284,12 +287,26 @@ def _monthly(store, enabled, freight_root=None):
     if payload['market'] is not None:
         payload.pop('historical_market', None)
         payload.pop('historical_cfets_market', None)
-    rows = monthly_rows(payload)
+    import csv
+    import zlib
+    from agri_research_agent.sugar_import_profit import runtime
+    settlements = {}
+    if runtime.deployed():
+        try:
+            settlements = runtime.czapp_settlements(runtime.ROOT / '01_data', date.fromisoformat(today()))
+        except (OSError, EOFError, ValueError, TypeError, KeyError, ArithmeticError, csv.Error, zlib.error):
+            st.warning('Czapp 结算价快照校验失败，保留原归档行情，缺价船期留空。')
+    rows = monthly_rows(payload, settlements=settlements)
+    used = {r['ice_contract']: r for r in rows if r.get('settlement_url')}
+    if used:
+        first = next(iter(used.values()))
+        st.info(f"原糖缺价合约 {', '.join(sorted(used))} 采用 {first['ice_quote_date']} 的 "
+                f"[Czapp 结算价]({first['settlement_url']}) 补算。原始行情归档保持不变。")
     if payload['market'] and payload['market'].get('archive_policy'):
         st.info('已匹配' + day.isoformat() + '归档行情，实际获取时间：' + payload['market']['captured_at'] +
                 ('；待录报价。' if all(r['quote'] is None for r in quotes) else '；计算使用该日已存行情。'))
-        if payload['market']['errors']:
-            st.warning('该日归档存在缺项，相关成本和利润保持空白；可展开“行情时间、来源与缺失原因”查看。')
+        if any(r['quote'] is not None and r['margin_out'] is None for r in rows):
+            st.warning('部分船期仍缺少测算输入，详见“行情时间、来源与缺失原因”。')
     elif payload['market'] is None and historical_input(payload) is None:
         st.info('尚无该日已归档行情。报价可先保存，待行情补齐后再载入计算；不会获取今天价格代替。')
     if payload['market'] and payload['market'].get('ice_carry_forward'):
@@ -308,11 +325,19 @@ def _monthly(store, enabled, freight_root=None):
         market = historical_market(historical_input(payload), day)
     with st.expander('行情时间、来源与缺失原因'):
         if market:
-            st.caption('获取时间：' + market['captured_at'] + '；报价最多7天。原糖收盘价标注实际交易日；原糖最新价时间为供应商更新时间。')
+            if used:
+                st.dataframe(pd.DataFrame([dict(合约=c, 价格=r['ice'], 价格口径=r['ice_price_kind'],
+                    交易日=r['ice_quote_date'], 来源=r['settlement_url'], 快照校验值=r['settlement_sha256'])
+                    for c, r in used.items()]), hide_index=True)
+            st.caption('原始行情获取时间：' + market['captured_at'] + '；报价最多7天。原糖收盘价标注实际交易日；原糖最新价时间为供应商更新时间。')
             for kind in ('ice', 'domestic'):
                 items = {c: ice_quote(market, c) for c in market[kind]} if kind == 'ice' else market[kind]
-                st.dataframe(pd.DataFrame([dict(合约=c, 价格=r.get('price'), 价格口径='收盘价' if r.get('time_kind') == 'daily_close' else '最新价', 来源=r.get('provider'), 来源时间=r.get('quoted_at')) for c, r in items.items()]), hide_index=True)
-            if market['errors']: st.warning('；'.join(f'{c}: {e}' for c, e in market['errors'].items()))
+                st.dataframe(pd.DataFrame([dict(合约=c, 价格=r.get('price'),
+                    价格口径='缺报价' if r.get('price') is None else ('收盘价' if r.get('time_kind') == 'daily_close' else '最新价'),
+                    来源=r.get('provider'), 来源时间=r.get('quoted_at')) for c, r in items.items()]), hide_index=True)
+            remaining = [f'{c}: {e}' for c, e in market['errors'].items() if c not in used]
+            if remaining:
+                st.warning('原归档缺项：' + '；'.join(remaining))
             if historical_input(payload) is not None:
                 historical = historical_input(payload)
                 st.json(dict(原糖历史凭证=historical['ice'], 郑糖历史凭证=historical['domestic'])
@@ -322,23 +347,27 @@ def _monthly(store, enabled, freight_root=None):
         if payload.get('fx_override') is not None:
             fx = payload['fx_override']
             st.json(dict(在岸汇率曲线=fx['fx_curve'], CFETS原始凭证=fx['fx_raw']))
-        else: st.info('尚无当日已存或新获取的行情；历史日期不获取当前价格。')
+        elif not market: st.info('尚无当日已存或新获取的行情；历史日期不获取当前价格。')
         st.dataframe(pd.DataFrame([dict(船期=r['period'], 状态=r['status']) for r in rows]), hide_index=True)
         st.dataframe(pd.DataFrame([dict(船期=r['period'], **_freight_source(r)) for r in rows]), hide_index=True)
     if st.button('保存当日报价与测算', key=key + ':save', disabled=not enabled):
         try:
             st.session_state[key + ':version'] = store.save_monthly(payload, expected_version=st.session_state[key + ':version'])
             records = store.monthly_records()
-            st.success('月份报价已保存，行情、参数和来源随记录保留。')
+            st.success('月份报价已保存，原始行情、参数和来源随记录保留。' +
+                       ('Czapp 结算价按已发布快照补算，未写回原归档。' if used else ''))
         except (ValueError, TypeError, KeyError, sqlite3.Error) as exc: st.warning(str(exc))
     exported = monthly_table(rows)
+    if used:
+        exported['结算价来源'] = [r.get('settlement_url', '') for r in rows]
+        exported['结算价快照校验值'] = [r.get('settlement_sha256', '') for r in rows]
     exported = pd.concat([exported, pd.DataFrame([_freight_source(r) for r in rows])], axis=1)
     for name, value in reversed([('报价日', day.isoformat()), ('国家', country), ('报价口径', mode), ('人工来源', source)]):
         exported.insert(0, name, value)
     st.download_button('导出月份盘面表 CSV', _csv(exported), 'sugar-monthly.csv', 'text/csv', key=key + ':export')
     observations = [dict(r, date=item['payload']['date']) for item in records
                     if item['payload']['country'] == country and item['payload']['date'] <= day.isoformat() and item['payload']['schema_version'] == RESEARCH_VERSION
-                    for r in monthly_rows(item['payload'])]
+                    for r in monthly_rows(item['payload'], settlements=settlements)]
     _seasonal_charts(observations, country, key)
     if observations:
         frame = pd.DataFrame(observations)
@@ -348,7 +377,15 @@ def _monthly(store, enabled, freight_root=None):
         recent['日期口径'] = recent.date + recent.fx_kind.map(lambda v: '（即期估算）' if v == '即期汇率估算' else '')
         for metric, title in (('quote', '升贴水（美分/磅）'), ('freight', '海运费（美元/吨）'), ('margin_in', '配额内进口利润'), ('margin_out', '配额外进口利润')):
             with st.expander(title):
-                st.dataframe(recent.pivot(index='日期口径', columns='船期月', values=metric).sort_index(ascending=False), width='stretch')
+                values = recent.pivot(index='日期口径', columns='船期月', values=metric).sort_index(ascending=False)
+                if metric.startswith('margin_'):
+                    marks = recent.pivot(index='日期口径', columns='船期月', values='ice_price_kind')
+                    if (marks == 'Czapp 结算价').any().any():
+                        st.caption('带 * 的利润采用同日同合约 Czapp 结算价补算。')
+                        values = values.apply(lambda column: [
+                            '—' if pd.isna(v) else f'{v:,.2f}' + (' *' if marks.at[idx, column.name] == 'Czapp 结算价' else '')
+                            for idx, v in column.items()])
+                st.dataframe(values, width='stretch')
 
 
 def _seasonal_x(stamp, shipment_year):
@@ -375,7 +412,10 @@ def build_sugar_seasonal_figure(observations, month, quota):
             anchor = _seasonal_x(stamp, shipment_year)
             if last and (stamp - last).days > 10:
                 x.append(anchor); y.append(None); labels.append('')
-            x.append(anchor); y.append(row[metric]); labels.append(row['date'] + (' · 即期汇率估算' if estimated else '')); last = stamp
+            label = row['date'] + (' · 即期汇率估算' if estimated else '')
+            if row.get('settlement_url'):
+                label += ' · Czapp 结算价 ' + row['ice_quote_date']
+            x.append(anchor); y.append(row[metric]); labels.append(label); last = stamp
         latest = period == periods[-1]
         figure.add_trace(go.Scatter(x=x, y=y, customdata=labels, name=period[:4] + (' · 即期估算' if estimated else ''), mode='lines+markers', connectgaps=False,
             marker=dict(symbol='diamond' if estimated else 'circle'),

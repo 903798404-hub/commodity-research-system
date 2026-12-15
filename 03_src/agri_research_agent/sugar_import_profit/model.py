@@ -130,7 +130,17 @@ def historical_input(payload):
             else payload.get('historical_market'))
 
 
-def monthly_rows(payload):
+def _settlement_day(market, day):
+    """For the China 15:15 archive the US session on that date has not closed.
+    Never walk back over an absent weekday report, even on exchange holidays.
+    """
+    from .runtime import DAILY_POLICY
+    if day.weekday() >= 5 or market.get('date') != day.isoformat() or market.get('archive_policy') != DAILY_POLICY:
+        return None
+    return day - timedelta(days=3 if day.weekday() == 0 else 1)
+
+
+def monthly_rows(payload, *, settlements=None):
     """Partial calculation: actual margins require insurance; estimates name the omission."""
     market, params = payload.get('market') or {}, payload['parameters']
     historical = historical_input(payload)
@@ -142,12 +152,16 @@ def monthly_rows(payload):
     override_curve, override_source = (month_end_fx(fx_override, date.fromisoformat(payload['date']))
         if fx_override is not None else ({}, {}))
     research = payload['schema_version'] == RESEARCH_VERSION
+    day = date.fromisoformat(payload['date'])
+    fallback_day = _settlement_day(market, day) if research and settlements and historical is None else None
     rows = []
     for item in payload['quotes']:
         r = dict(item)
+        # Only the verified read-time snapshot may supply settlement metadata.
+        r.pop('settlement_url', None)
+        r.pop('settlement_sha256', None)
         month = int(r['period'][-2:])
         year = int(r['period'][:4])
-        day = date.fromisoformat(payload['date'])
         tenor = (year - day.year) * 12 + month - day.month
         from agri_research_agent.commodity_import_margin.model import select_fx
         fx = market['fx_spot'] if historical is not None and 'fx_spot' in market else select_fx(market.get('fx_curve', {}), tenor)[0]
@@ -157,6 +171,13 @@ def monthly_rows(payload):
         ice = ice_item.get('price')
         r['ice_price_kind'] = ('收盘价' if ice_item.get('time_kind') == 'daily_close' else '最新价') if ice is not None else ''
         r['ice_quote_date'] = (ice_item.get('quote_date') or ice_item.get('quoted_at') or '')[:10]
+        # A separate read-time estimate. Never change the saved market or its digest.
+        if ice is None and fallback_day and r['ice_contract'] in market.get('ice', {}):
+            fallback = settlements.get((fallback_day, r['ice_contract']))
+            if fallback and fallback['quote_date'] == fallback_day.isoformat():
+                ice = fallback['price']
+                r.update(ice_price_kind='Czapp 结算价', ice_quote_date=fallback['quote_date'],
+                         settlement_url=fallback['source_url'], settlement_sha256=fallback['snapshot_sha256'])
         sr = (market.get('domestic', {}).get(r['sr_contract']) or {}).get('price')
         domestic = market.get('domestic', {}).get(r['sr_contract']) or {}
         r.update(fx_kind=market.get('fx_policy', '即期汇率' if tenor <= 2 else '远期汇率'), fx_quote_date=market.get('fx_quote_date', ''),

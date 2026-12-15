@@ -215,3 +215,97 @@ def test_timer_has_fixed_shanghai_time_and_no_late_catchup():
     assert 'OnCalendar=*-*-* 15:15:00 Asia/Shanghai' in timer and 'Persistent=false' in timer
     assert 'RandomizedDelaySec=0' in timer and 'archive_main' in service
     assert 'RequiresMountsFor=/var/lib/market-data' in service
+
+
+def _settlement_release(root, *, suffix="28th-october-2026", provider="Czapp"):
+    import gzip
+    import json
+    from agri_research_agent.application.sugar_spreads import SERVER_RELEASES, SERVER_SCHEMA
+    base = root / SERVER_RELEASES
+    (base / 'snapshots').mkdir(parents=True, exist_ok=True)
+    url = 'https://www.czapp.com/analyst-insights/daily-market-price-updates-and-commentary-' + suffix + '/'
+    blob = gzip.compress(('trade_date,contract,price_type,price,provider,source_url\n'
+        f'2026-10-28,SB202703,settlement,17.57,{provider},{url}\n'
+        f'2026-10-28,SB202705,settlement,17.01,{provider},{url}\n').encode())
+    digest = hashlib.sha256(blob).hexdigest()
+    target = base / 'snapshots' / (digest + '.csv.gz')
+    target.write_bytes(blob)
+    (base / 'current.json').write_text(json.dumps(dict(schema_version=SERVER_SCHEMA, markets=dict(foreign=digest))))
+    return target
+
+
+def test_czapp_exact_contract_missing_only_no_snapshot_rewrite(tmp_path, monkeypatch):
+    from test_sugar_import_profit import monthly_payload
+    day = date(2026, 10, 29)
+    payload = monthly_payload(day)
+    payload.update(schema_version=model.RESEARCH_VERSION, parameters=dict(model.RESEARCH_PARAMETERS),
+                   market=daily_snapshot())
+    market = payload['market']
+    target = _settlement_release(tmp_path)
+    prices = runtime.czapp_settlements(tmp_path, day)
+    assert model.monthly_rows(payload, settlements=prices) == model.monthly_rows(payload)
+    market['ice']['SBH27'] = dict(price=None)
+    market['errors']['SBH27'] = '缺原糖行情'
+    market['ice_closes'] = {'SBH27':dict(price=18.13, time_kind='daily_close', quote_date='2026-10-28')}
+    assert model.monthly_rows(payload, settlements=prices)[0]['ice'] == 18.13
+    del market['ice_closes']
+    before = deepcopy(payload)
+    rows = model.monthly_rows(payload, settlements=prices)
+    assert rows == model.monthly_rows(payload, settlements=prices) and payload == before
+    assert rows[0]['ice'] == 17.57 and rows[0]['margin_out'] is not None
+    assert rows[0]['settlement_sha256'] == target.name.split('.')[0]
+    assert model.monthly_rows(payload)[0]['margin_out'] is None
+    wrong = {(d, c): prices[date(2026, 10, 28), 'SBH27'] for d,c in
+             [(day,'SBH27'), (date(2026,10,27),'SBH27'),(date(2026,10,28),'SBH28')]}
+    assert model.monthly_rows(payload, settlements=wrong)[0]['ice'] is None
+    monday = date(2026, 12, 14)
+    assert model._settlement_day(dict(date=monday.isoformat(), archive_policy=runtime.DAILY_POLICY), monday) == date(2026,12,11)
+    assert model._settlement_day({}, day) is None
+    payload['country'] = '泰国'
+    assert model.monthly_rows(payload, settlements=prices)[0]['ice'] == 17.57
+    bad = deepcopy(prices)
+    bad[date(2026,10,28), 'SBH27']['quote_date'] = '2026-10-29'
+    assert model.monthly_rows(payload, settlements=bad)[0]['ice'] is None
+    assert model.monthly_rows(dict(payload, market=None), settlements=prices)[0]['ice'] is None
+    monkeypatch.syspath_prepend(str(runtime.SOURCE / '05_apps'))
+    import sugar_import_profit_page as ui
+    assert '2026-10-28 · Czapp 结算价' in ui.monthly_html(rows)
+    assert ui.monthly_table(rows).iloc[0]['原糖口径'] == 'Czapp 结算价'
+    target.write_bytes(b'broken')
+    with pytest.raises(ValueError):
+        runtime.czapp_settlements(tmp_path, day)
+    _settlement_release(tmp_path, suffix='29th-october-2026')
+    with pytest.raises(ValueError):
+        runtime.czapp_settlements(tmp_path, day)
+    _settlement_release(tmp_path, provider='Other')
+    assert not runtime.czapp_settlements(tmp_path, day)
+
+
+def test_czapp_page_late_report_restores_profit_without_writes(tmp_path, monkeypatch):
+    from test_sugar_import_profit_page import page
+    from test_sugar_import_profit import monthly_payload
+    app, db = page(tmp_path, monkeypatch)
+    store = Store(db, lambda _: None)
+    day = date(2026, 10, 29)
+    snap = daily_snapshot()
+    snap['ice']['SBH27'] = dict(price=None)
+    snap['errors']['SBH27'] = 'missing'
+    archive = store.save_daily_market(snap, expected_version=None)
+    payload = monthly_payload(day)
+    payload.update(schema_version=model.RESEARCH_VERSION, parameters=dict(model.RESEARCH_PARAMETERS),
+                   market=snap, market_archive_version=archive)
+    version = store.save_monthly(payload, expected_version=None)
+    monkeypatch.setattr(runtime, 'deployed', lambda: True)
+    monkeypatch.setattr(runtime, 'ROOT', tmp_path)
+    app.date_input(key='sugar-month-day').set_value(day).run()
+    assert not app.exception and not any('Czapp' in i.value for i in app.info)
+    target = _settlement_release(tmp_path / '01_data')
+    app.run()
+    assert not app.exception and any('Czapp 结算价' in i.value for i in app.info)
+    target.write_bytes(b'broken')
+    app.run()
+    assert not app.exception and any('快照校验失败' in w.value for w in app.warning)
+    _settlement_release(tmp_path / '01_data')
+    app.run()
+    assert not app.exception and any('Czapp 结算价' in i.value for i in app.info)
+    assert store.monthly_records()[0]['version'] == version and store.daily_market(day)['version'] == archive
