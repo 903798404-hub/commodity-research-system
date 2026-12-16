@@ -90,14 +90,15 @@ def test_monthly_table_and_export_visibly_identify_close_date(monkeypatch):
     from sugar_import_profit_page import monthly_table, monthly_html
     row = dict(period='2026-11', ice_contract='SBH27', ice=19.2, ice_price_kind='收盘价',
         ice_quote_date='2026-10-27', quote=-.85, freight=54.5, fx=6.66685, sr_contract='SR2701',
-        sr=5278., cost_in=4000., cost_out=5000., margin_in=1278., margin_out=278.)
+        sr=5278., sr_price_kind='收盘价', cost_in=4000., cost_out=5000., margin_in=1278., margin_out=278.)
     table = monthly_table([row])
     assert table.iloc[0]['原糖口径'] == '收盘价' and table.iloc[0]['原糖价格日期'] == '2026-10-27'
+    assert table.iloc[0]['郑糖口径'] == '收盘价'
     html = monthly_html([row], day='2026-10-28')
     assert '收盘价' in html and '2026-10-27' in html and '不代表实时价格' in html
-    for removed in ('原糖口径', '汇率口径', '汇率日期', '郑糖日期'):
+    for removed in ('原糖口径', '汇率口径', '汇率日期', '郑糖日期', '郑糖口径'):
         assert '<th>' + removed + '</th>' not in html
-    for retained in ('原糖价格日期', '汇率', '郑糖口径', '配额内进口利润', '配额外进口利润'):
+    for retained in ('原糖价格日期', '汇率', '郑糖合约', '郑糖（元/吨）', '配额内进口利润', '配额外进口利润'):
         assert '<th>' + retained + '</th>' in html
     assert '2026-10-27' in table.to_csv(index=False)
 

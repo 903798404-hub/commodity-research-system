@@ -60,7 +60,7 @@ def monthly_html(rows, country='巴西', day=''):
     from pathlib import Path
     from soybean_margin_page import _cell
     css = (Path(__file__).parent / 'soybean_margin_assets/tables.css').read_text(encoding='utf-8')
-    frame = monthly_table(rows).drop(columns=['原糖口径', '汇率口径', '汇率日期', '郑糖日期'])
+    frame = monthly_table(rows).drop(columns=['原糖口径', '汇率口径', '汇率日期', '郑糖日期', '郑糖口径'])
     result = f'<style>{css}</style><section class="panel"><header>中国进口白糖盘面利润 · {escape(country)}<small>{escape(str(day))} · 元/吨</small></header><div class="scroll"><table class="terminal-table"><thead><tr>'
     result += ''.join('<th>' + escape(c) + '</th>' for c in frame.columns) + '</tr></thead><tbody>'
     for row in frame.to_dict('records'):
