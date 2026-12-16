@@ -61,9 +61,6 @@ def monthly_html(rows, country='巴西', day=''):
     from soybean_margin_page import _cell
     css = (Path(__file__).parent / 'soybean_margin_assets/tables.css').read_text(encoding='utf-8')
     frame = monthly_table(rows).drop(columns=['原糖口径', '汇率口径', '汇率日期', '郑糖日期'])
-    for i, r in enumerate(rows):
-        if r.get('settlement_url'):
-            frame.at[i, '原糖价格日期'] += ' · Czapp 结算价'
     result = f'<style>{css}</style><section class="panel"><header>中国进口白糖盘面利润 · {escape(country)}<small>{escape(str(day))} · 元/吨</small></header><div class="scroll"><table class="terminal-table"><thead><tr>'
     result += ''.join('<th>' + escape(c) + '</th>' for c in frame.columns) + '</tr></thead><tbody>'
     for row in frame.to_dict('records'):
@@ -74,7 +71,7 @@ def monthly_html(rows, country='巴西', day=''):
             else: text = _cell(value, profit='利润' in key)
             cells.append('<td>' + text + '</td>')
         result += '<tr>' + ''.join(cells) + '</tr>'
-    return result + '</tbody></table></div><footer>原糖与升贴水：美分/磅；海运费：美元/吨；成本、利润：元/吨。进口利润 = 对应郑糖合约价格 − 进口加工后成本。<br>原糖最新价不可用时采用同一合约最近7天已收盘日线，实际交易日见“原糖价格日期”；收盘价不代表实时价格。若归档无原糖价格，仅用对应交易日、同合约的 Czapp 结算价补算，并在日期旁标注。<br>保险、利息、手续费、税率与加工费见下方固定参数；缺少报价或具体合约行情时留空。</footer></section>'
+    return result + '</tbody></table></div><footer>原糖与升贴水：美分/磅；海运费：美元/吨；成本、利润：元/吨。进口利润 = 对应郑糖合约价格 − 进口加工后成本。<br>原糖最新价不可用时采用同一合约最近7天已收盘日线，实际交易日见“原糖价格日期”；收盘价不代表实时价格。若归档无原糖价格，仅用对应交易日、同合约的 Czapp 结算价补算。<br>保险、利息、手续费、税率与加工费见下方固定参数；缺少报价或具体合约行情时留空。</footer></section>'
 
 
 def _freight_grid(rows):

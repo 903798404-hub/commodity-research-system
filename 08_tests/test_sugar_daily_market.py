@@ -269,7 +269,9 @@ def test_czapp_exact_contract_missing_only_no_snapshot_rewrite(tmp_path, monkeyp
     assert model.monthly_rows(dict(payload, market=None), settlements=prices)[0]['ice'] is None
     monkeypatch.syspath_prepend(str(runtime.SOURCE / '05_apps'))
     import sugar_import_profit_page as ui
-    assert '2026-10-28 · Czapp 结算价' in ui.monthly_html(rows)
+    html = ui.monthly_html(rows)
+    assert '<td>2026-10-28</td>' in html
+    assert 'Czapp' not in html.split('<tbody>')[1].split('</tbody>')[0]
     assert ui.monthly_table(rows).iloc[0]['原糖口径'] == 'Czapp 结算价'
     target.write_bytes(b'broken')
     with pytest.raises(ValueError):
