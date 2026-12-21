@@ -144,14 +144,14 @@ def archive_files(formal, selected=None, domain=None):
     files = {name: _file(formal, item, cache) for name, item in value["files"].items()
              if domain is None or name.startswith(domain + "/")}
     if domain is None:
-        codec.require(codec.canonical_sha256(codec.encode(files)) == value["archive_sha256"],
+        codec.require(codec.canonical_sha256(codec.encode(files, resolved=True)) == value["archive_sha256"],
                       "positions logical archive identity differs")
     return files
 
 
 def read_archive(formal, selected=None):
     files = archive_files(formal, selected)
-    return None if files is None else codec.encode(files)
+    return None if files is None else codec.encode(files, resolved=True)
 
 
 def read_snapshot(root):

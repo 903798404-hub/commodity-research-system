@@ -242,7 +242,7 @@ def test_network_worker_builds_domain_package_after_collection(monkeypatch,tmp_p
     host=delivery._host_contract()
     baseline=tmp_path/'baseline'; baseline.mkdir()
     output=tmp_path/'output'; output.mkdir()
-    previous={'baseline':'verified'}
+    previous=positions_codec.encode({'sugar/current.json':b'verified'}) if job.startswith('positions_') else {'baseline':'verified'}
     for relative in (host.POSITIONS_STABLE,host.EXPORTS_STABLE,host.EXPORTS_SOURCES):
         p=baseline/relative; p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(previous))
     candidate=tmp_path/'weekly.json';candidate.write_text(json.dumps({'candidate':'collected'}))
@@ -267,6 +267,7 @@ def test_network_worker_builds_domain_package_after_collection(monkeypatch,tmp_p
     assert result['observations']['business_changed'] is False
     if job.startswith('positions_'):
         assert calls[0][2] == result['observations'] == observations
+        assert result['metrics']['baseline_capacity']['warnings'] == []
 
 
 def test_crop_worker_stages_approved_display_definition_before_pipeline(monkeypatch,tmp_path):

@@ -39,6 +39,54 @@ def test_increment_contains_new_rows_once_and_deduplicated_evidence():
     assert not codec.observations(candidate, baseline, ROOT)['revised_partitions']
 
 
+def test_shared_objects_fit_resolved_view_and_remain_verifiable(monkeypatch):
+    baseline = archive(day="2026-10-08")
+    document, expected = increment(baseline)
+    files = codec.decode(expected)
+    unique = sum(map(len, set(files.values())))
+    logical = sum(map(len, files.values()))
+    assert unique < logical
+    monkeypatch.setattr(codec, "MAX_TOTAL", unique)
+    monkeypatch.setattr(codec, "MAX_LOGICAL", logical)
+    with pytest.raises(ValueError, match="total size"):
+        codec.resolve_increment(expected, baseline)
+    candidate = codec.resolve_increment(document, baseline)
+    assert codec.canonical(candidate) == codec.canonical(expected)
+    assert not codec.observations(candidate, baseline, ROOT)["revised_partitions"]
+    assert increment(candidate, changed=False)[1] is candidate
+    monkeypatch.setattr(codec, "MAX_LOGICAL", logical - 1)
+    with pytest.raises(ValueError, match="total size"):
+        codec.resolve_increment(document, baseline)
+    monkeypatch.setattr(codec, "MAX_LOGICAL", logical)
+    monkeypatch.setattr(codec, "MAX_TOTAL", unique - 1)
+    with pytest.raises(ValueError, match="unique total size"):
+        codec.decode(candidate, resolved=True)
+
+
+def test_capacity_warning_counts_shared_sources_once(monkeypatch):
+    monkeypatch.setattr(codec, "MAX_TOTAL", 100)
+    monkeypatch.setattr(codec, "MAX_LOGICAL", 200)
+    shared = b"x" * 85
+    archive = codec.encode({"palm/raw/a": shared, "soybean/raw/a": shared}, resolved=True)
+    usage = codec.archive_capacity(archive)
+    assert usage["used"]["unique_bytes"] == 85
+    assert usage["used"]["logical_bytes"] == 170
+    assert usage["warnings"] == ["unique_bytes", "logical_bytes"]
+
+
+def test_shared_bytes_do_not_allow_mismatched_identity():
+    files = {"sugar/raw/a": b"abc", "soybean/raw/a": b"abc"}
+    candidate = codec.encode(files, resolved=True)
+    item = candidate["files"]["soybean/raw/a"]
+    item["sha256"] = codec.digest(b"xyz")
+    with pytest.raises(ValueError, match="identity differs"):
+        codec.decode(candidate, resolved=True)
+    item["sha256"] = codec.digest(b"abc")
+    item["bytes_base64"] = "eHl6"
+    with pytest.raises(ValueError, match="identity differs"):
+        codec.decode(candidate, resolved=True)
+
+
 def test_noop_proof_has_no_objects_or_rows_and_reconstructs_exact_baseline():
     baseline = archive()
     document, resolved = increment(baseline, changed=False)

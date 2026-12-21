@@ -100,6 +100,7 @@ def prepare(request,baseline,output,credentials):
         # independent validator and CAS publisher, never a full historical package.
         package(request,output,{'positions_archive.json':payload},semantic,host)
         return {'attempts':attempts,'observations':semantic,'metrics':{
+            'baseline_capacity':codec.archive_capacity(previous),
             'transport_schema':codec.INCREMENT_SCHEMA,'payload_bytes':len(payload),
             'new_source_objects':len(increment['objects']),
             'new_records':sum(len(u[k]) for u in increment['updates'].values() for k in ('foreign','domestic')),

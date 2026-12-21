@@ -20,6 +20,9 @@ SCHEMA = "commodity-positions-archive/1"
 DOMAINS = ("sugar", "rapeseed", "soybean", "palm")
 MAX_FILE = 32 * 1024 * 1024
 MAX_TOTAL = 256 * 1024 * 1024
+# Only status-pinned or locally reconstructed views can share source objects.
+# Count each raw object once, while also bounding replay work across boards.
+MAX_LOGICAL = 384 * 1024 * 1024
 MAX_FILES = 4096
 MAX_DOCUMENT = 384 * 1024 * 1024
 RELEASE = re.compile(r"[0-9TZ_-]+[a-f0-9]{8}")
@@ -96,30 +99,53 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def _check_file_limits(files):
+def _check_file_limits(files, *, resolved=False):
     require(0 < len(files) <= MAX_FILES, "positions file count bound exceeded")
     total = 0
     for name, raw in files.items():
         relative(name)
         require(type(raw) is bytes and 0 < len(raw) <= MAX_FILE, "positions file size bound exceeded")
         total += len(raw)
-        require(total <= MAX_TOTAL, "positions total size bound exceeded")
+        require(total <= (MAX_LOGICAL if resolved else MAX_TOTAL), "positions total size bound exceeded")
+    if resolved:
+        require(sum(map(len, set(files.values()))) <= MAX_TOTAL, "positions unique total size bound exceeded")
 
 
-def encode(files):
-    _check_file_limits(files)
-    result = {name: {"sha256": digest(raw), "size_bytes": len(raw),
-                     "bytes_base64": base64.b64encode(raw).decode("ascii")}
-              for name, raw in files.items()}
+def archive_capacity(archive):
+    """Report pressure on the verified baseline without replaying or copying it."""
+    entries = archive["files"].values()
+    sizes = {item["sha256"]: item["size_bytes"] for item in entries}
+    usage = {
+        "unique_bytes": (sum(sizes.values()), MAX_TOTAL),
+        "logical_bytes": (sum(item["size_bytes"] for item in entries), MAX_LOGICAL),
+        "largest_file_bytes": (max(sizes.values()), MAX_FILE),
+        "file_count": (len(entries), MAX_FILES),
+    }
+    return {
+        "used": {key: used for key, (used, limit) in usage.items()},
+        "limits": {key: limit for key, (used, limit) in usage.items()},
+        "warnings": [key for key, (used, limit) in usage.items() if used * 100 >= limit * 85],
+    }
+
+
+def encode(files, *, resolved=False):
+    _check_file_limits(files, resolved=resolved)
+    result, encoded = {}, {}
+    for name, raw in files.items():
+        if raw not in encoded:
+            encoded[raw] = {"sha256": digest(raw), "size_bytes": len(raw),
+                            "bytes_base64": base64.b64encode(raw).decode("ascii")}
+        result[name] = encoded[raw].copy()
     return {"schema_version": SCHEMA, "files": result}
 
 
-def decode(archive):
+def decode(archive, *, resolved=False):
     exact(archive, ("schema_version", "files"), "positions archive")
     require(archive["schema_version"] == SCHEMA, "positions archive schema invalid")
     entries = archive["files"]
     require(type(entries) is dict and 0 < len(entries) <= MAX_FILES, "positions file count bound exceeded")
-    result, total = {}, 0
+    result, objects = {}, {}
+    total = unique = 0
     for name, entry in entries.items():
         parts = relative(name).parts
         require(len(parts) >= 2 and parts[0] in DOMAINS, "positions domain path invalid")
@@ -127,12 +153,19 @@ def decode(archive):
         size, packed = entry["size_bytes"], entry["bytes_base64"]
         require(type(size) is int and 0 < size <= MAX_FILE, "positions file size bound exceeded")
         total += size
-        require(total <= MAX_TOTAL, "positions total size bound exceeded")
+        require(total <= (MAX_LOGICAL if resolved else MAX_TOTAL), "positions total size bound exceeded")
         require(type(packed) is str and len(packed) == 4 * ((size + 2) // 3),
                 "positions base64 size bound exceeded")
         require(type(entry["sha256"]) is str and SHA.fullmatch(entry["sha256"]), "positions SHA invalid")
-        raw = base64.b64decode(packed, validate=True)
-        require(len(raw) == size and digest(raw) == entry["sha256"], "positions file identity differs")
+        # Never trust a repeated digest alone. Different wire bytes still need
+        # independent validation, even if another board claimed the same SHA.
+        if packed not in objects:
+            unique += size
+            require(unique <= MAX_TOTAL, "positions unique total size bound exceeded")
+            raw = base64.b64decode(packed, validate=True)
+            objects[packed] = (raw, digest(raw))
+        raw, sha = objects[packed]
+        require(len(raw) == size and sha == entry["sha256"], "positions file identity differs")
         result[name] = raw
     return result
 
@@ -289,7 +322,7 @@ def _groups(rows, kind):
 
 
 def validate_archive(archive, project_root):
-    files = decode(archive)
+    files = decode(archive, resolved=True)
     return _validate_archive_files(files, project_root, DOMAINS), files
 
 
@@ -469,7 +502,7 @@ INCREMENT_SCHEMA = "commodity-positions-increment/1"
 
 def archive_snapshots(archive):
     """Decode already pinned bytes; semantic/source replay remains a separate gate."""
-    files = decode(archive)
+    files = decode(archive, resolved=True)
     snapshots = {}
     for domain in DOMAINS:
         pointer = strict_json(files[domain + "/current.json"])
@@ -484,9 +517,10 @@ def resolve_increment(document, baseline):
     isolated validator subsequently replays every source and checks semantics.
     """
     if document.get("schema_version") == SCHEMA:
+        decode(document)  # A full upload must fit the original transport budget.
         return document
     files = _resolve_increment_files(document, baseline)
-    return baseline if files is None else encode(files)
+    return baseline if files is None else encode(files, resolved=True)
 
 
 def _resolve_increment_files(document, baseline, *, validated_snapshots=None):
@@ -512,7 +546,7 @@ def _resolve_increment_files(document, baseline, *, validated_snapshots=None):
     if validated_snapshots is None:
         snapshots, previous_files = archive_snapshots(baseline)
     else:
-        snapshots, previous_files = validated_snapshots, decode(baseline)
+        snapshots, previous_files = validated_snapshots, decode(baseline, resolved=True)
     retained_objects = {digest(raw): raw for name, raw in previous_files.items() if "/raw/" in name}
     files, used = dict(previous_files), set()
     for domain, update in updates.items():
@@ -610,7 +644,7 @@ class IncrementBuilder:
         files = _resolve_increment_files(self.document, self.baseline, validated_snapshots=self.snapshots)
         snapshots = dict(self.snapshots)
         if files is not None:
-            _check_file_limits(files)
+            _check_file_limits(files, resolved=True)
             changed = tuple(self.document["updates"])
             changed_files = {name: raw for name, raw in files.items() if name.split("/", 1)[0] in changed}
             del files
