@@ -60,8 +60,11 @@ for symbol in ("M","Y","P","RM","OI","SR"):
 for symbol in ("M","Y","P","RM","OI","RS","SR"):
     pages = ("foreign_seats", "sugar_positions") if symbol == "SR" else ("foreign_seats",)
     RULES.append(Rule("positions_"+symbol, symbol+"国内持仓", pages, "原 DCE / CZCE 持仓", cadence="china_daily", deadline="19:00", job="positions_domestic"))
-for board in ("soybean","rapeseed","sugar"):
-    pages = ("foreign_seats", "sugar_positions") if board == "sugar" else ("foreign_seats",)
+sugar_pages = ("foreign_seats", "sugar_positions")
+RULES.append(Rule("foreign_positions_sugar", "CFTC 原糖11号持仓", sugar_pages, "CFTC 周一、周三持仓，分别于北京时间周四、周六核对", cadence="cftc_sugar", deadline="08:30", publish_weekday=5, data_lag_days=4, job="positions_foreign"))
+RULES.append(Rule("foreign_positions_white_sugar", "ICE 伦敦白糖持仓", sugar_pages, "ICE 周报", cadence="weekly", deadline="10:00", publish_weekday=5, data_lag_days=4, job="positions_foreign"))
+for board in ("soybean","rapeseed"):
+    pages = ("foreign_seats",)
     RULES.append(Rule("foreign_positions_"+board, board+"外盘持仓", pages, "各原持仓来源；按独立报告日", cadence="weekly", deadline="10:00", publish_weekday=5, data_lag_days=4, job="positions_foreign"))
 RULES.append(Rule("foreign_positions_euronext_rapeseed", "Euronext 菜籽持仓", ("foreign_seats",), "原 Euronext 周报（周五截止，随后周三发布）", cadence="weekly", deadline="10:00", publish_weekday=3, data_lag_days=6, job="positions_foreign"))
 RULES.append(Rule("foreign_positions_palm", "棕榈油FCPO持仓（原预留入口）", ("foreign_seats",), "原入口尚无正式报告或已接入更新器", manual=True, deadline="10:00"))
@@ -92,7 +95,7 @@ for identity,label,page in [("guangxi","广西甘蔗","sugar_weather"),("yunnan"
 # A summary is a consumer of the original series; never schedule duplicate jobs.
 SUGAR_SUMMARY = frozenset({
     "sugar_raw_spread", "sugar_white_premium", "sugar_basis", "manual_sugar",
-    "sugar_history", "positions_SR", "foreign_positions_sugar", "warehouse_SR",
+    "sugar_history", "positions_SR", "foreign_positions_sugar", "foreign_positions_white_sugar", "warehouse_SR",
 })
 RULES = tuple(replace(rule, pages=rule.pages + ("sugar_research",))
               if rule.identity in SUGAR_SUMMARY else rule for rule in RULES)

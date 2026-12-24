@@ -136,3 +136,21 @@ def test_bounded_retry_reservation_cooldown_and_next_day():
 def test_active_producer_blocks_all_extra_retry():
     row=evaluate(rule(job="safe_job",deadline="00:00"),Observation("2026-10-01"),NOW)
     assert retry_plan([row],{},NOW,busy=True)==[]
+
+
+@pytest.mark.parametrize("stamp,expected", [
+    ("2026-12-17T08:29", "2026-12-08"),
+    ("2026-12-17T08:30", "2026-12-14"),
+    ("2026-12-24T08:29", "2026-12-16"),
+    ("2026-12-24T08:30", "2026-12-21"),
+    ("2026-12-26T08:29", "2026-12-21"),
+    ("2026-12-26T08:30", "2026-12-23"),
+    ("2027-01-04T12:00", "2026-12-30"),
+])
+def test_cftc_sugar_check_windows(stamp, expected):
+    from agri_research_agent.monitoring.catalog import BY_ID
+    now = datetime.fromisoformat(stamp + "+08:00")
+    rule = BY_ID["foreign_positions_sugar"]
+    assert expected_period(rule, now) == expected
+    assert evaluate(rule, Observation("2026-12-01"), now)["retry_eligible"]
+    assert not evaluate(rule, Observation(expected), now)["retry_eligible"]

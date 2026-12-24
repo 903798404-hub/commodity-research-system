@@ -62,7 +62,9 @@ def host():
 def test_inventory_preserves_all_original_policies_and_excludes_old_weather():
     records=dataset_catalog()
     assert set(BY_TASK)==set(JOBS) and len(TASKS)==13
-    assert len(records)==len(RULES)==86
+    assert len(records)==len(RULES)==87
+    sugar = {row["identity"]:row["cadence"] for row in records if row["task_id"]=="positions_foreign" and "sugar" in row["identity"]}
+    assert sugar == {"foreign_positions_sugar":"cftc_sugar", "foreign_positions_white_sugar":"weekly"}
     new = [row for row in records if row["identity"] in {"sugar_raw_spread", "sugar_white_premium"}]
     assert len(new) == 2
     assert all(row["task_id"] is None and row["cadence"] == "on_demand" for row in new)

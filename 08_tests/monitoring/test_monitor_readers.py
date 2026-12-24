@@ -146,6 +146,19 @@ def test_positions_use_current_object_identity_and_ignore_expired_scopes(tmp_pat
     monkeypatch.setattr(store,'read_snapshot',lambda *_:(_ for _ in ()).throw(AssertionError('full archive read')))
     assert Reader(inputs(tmp_path),NOW).read('positions_M').actual=='2026-10-21'
     assert Reader(inputs(tmp_path),NOW).read('foreign_positions_soybean').actual=='2026-10-13'
+    for market, cutoff in [('sugar11','2026-12-21'), ('white_sugar','2026-12-15')]:
+        for scope in ('combined','futures_only'):
+            status['latest_dates'][f'sugar/foreign/{market}/{scope}'] = cutoff
+    path.write_text(json.dumps(status))
+    reader = Reader(inputs(tmp_path),NOW)
+    assert reader.read('foreign_positions_sugar').actual == '2026-12-21'
+    assert reader.read('foreign_positions_white_sugar').actual == '2026-12-15'
+    status['latest_dates']['sugar/foreign/sugar11/combined'] = '2026-12-16'
+    path.write_text(json.dumps(status))
+    assert Reader(inputs(tmp_path),NOW).read('foreign_positions_sugar').actual == '2026-12-16'
+    del status['latest_dates']['sugar/foreign/sugar11/combined']
+    path.write_text(json.dumps(status))
+    assert Reader(inputs(tmp_path),NOW).read('foreign_positions_sugar').actual is None
     (pool/sha).write_bytes(b'changed current object')
     with pytest.raises(ValueError,match='identity invalid'):
         Reader(inputs(tmp_path),NOW).read('positions_M')

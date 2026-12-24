@@ -274,6 +274,8 @@ class Reader:
         domestic = identity.startswith("positions_")
         symbol = identity[10:] if domestic else None
         board = ({"M":"soybean","Y":"soybean","P":"palm","RM":"rapeseed","OI":"rapeseed","RS":"rapeseed","SR":"sugar"}[symbol] if domestic else 'rapeseed' if identity=='foreign_positions_euronext_rapeseed' else identity[18:])
+        if identity == 'foreign_positions_white_sugar':
+            board = 'sugar'
         def cutoffs():
             formal = self.inputs.data / 'processed/commodity_positions'
             before = store.status_path(formal).read_bytes()
@@ -316,6 +318,13 @@ class Reader:
         if not domestic and board=='rapeseed':
             euronext = identity=='foreign_positions_euronext_rapeseed'
             dates = {k:v for k,v in dates.items() if k.startswith('euronext_rapeseed/') == euronext}
+        if not domestic and board == 'sugar':
+            market = 'white_sugar' if identity == 'foreign_positions_white_sugar' else 'sugar11'
+            required = {market + '/combined', market + '/futures_only'}
+            dates = {k:v for k,v in dates.items() if k in required}
+            if required - dates.keys():
+                return Observation(None, extra={'series_dates':dates, 'index_sha256':version,
+                                                'missing_series':sorted(required - dates.keys())})
         return Observation(min(dates.values()) if dates else None, extra={'series_dates':dates,
             'date_evidence':'正式发布逐行验证回执，与当前持仓索引共同原子发布', 'index_sha256':version})
 

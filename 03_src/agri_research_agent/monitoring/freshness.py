@@ -33,7 +33,7 @@ class Rule:
     source_paused: bool = False
 
     def __post_init__(self):
-        if self.cadence not in {"daily","static","on_demand","china_daily","weekly","monthly","quarterly","weekday_daily","weather"}:
+        if self.cadence not in {"daily","static","on_demand","china_daily","weekly","cftc_sugar","monthly","quarterly","weekday_daily","weather"}:
             raise ValueError("Unknown monitoring cadence")
         time.fromisoformat(self.deadline)
         if not self.pages or not 0 <= self.publish_weekday <= 6 or self.period_kind not in {"date","month"}:
@@ -83,7 +83,11 @@ def expected_period(rule: Rule, now: datetime, trading_days: Iterable[date] = ()
         if not days or day > days[-1]:
             return None
         return max((d.isoformat() for d in days if d <= day), default=None)
-    if rule.cadence == "weekly":
+    # CFTC release 9336-26. Preserve the old Tuesday cutoff for historical checks.
+    if rule.cadence == "cftc_sugar" and day >= date(2026, 12, 17):
+        check = max(day - timedelta(days=(day.weekday() - wd) % 7) for wd in (3, 5))
+        return (check - timedelta(days=3)).isoformat()
+    if rule.cadence in {"weekly", "cftc_sugar"}:
         publication = day - timedelta(days=(day.weekday() - rule.publish_weekday) % 7)
         return (publication - timedelta(days=rule.data_lag_days)).isoformat()
     if rule.cadence == "monthly":
