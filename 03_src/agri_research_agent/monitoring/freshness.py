@@ -69,6 +69,18 @@ def ordinal(value: str, kind: str = "date") -> int:
     return date.fromisoformat(value).toordinal()
 
 
+# Beijing check dates (normal -> rescheduled). None means no listed release.
+# https://www.cftc.gov/MarketReports/CommitmentsofTraders/ReleaseSchedule/index.htm
+_CFTC_CHECK_CHANGES = {
+    date(2026, 12, 26): None,
+    date(2027, 1, 2): date(2027, 1, 5),
+    date(2027, 6, 19): date(2027, 6, 22),
+    date(2027, 11, 13): date(2027, 11, 16),
+    date(2027, 11, 27): date(2027, 11, 30),
+    date(2027, 12, 25): date(2027, 12, 28),
+}
+
+
 def expected_period(rule: Rule, now: datetime, trading_days: Iterable[date] = ()) -> str | None:
     """A check window, never proof that the provider actually published."""
     local = aware(now).astimezone(SHANGHAI)
@@ -86,6 +98,11 @@ def expected_period(rule: Rule, now: datetime, trading_days: Iterable[date] = ()
     # CFTC release 9336-26. Preserve the old Tuesday cutoff for historical checks.
     if rule.cadence == "cftc_sugar" and day >= date(2026, 12, 17):
         check = max(day - timedelta(days=(day.weekday() - wd) % 7) for wd in (3, 5))
+        # A Friday delay changes when to check, never the Wednesday cutoff.
+        if check in _CFTC_CHECK_CHANGES:
+            delayed = _CFTC_CHECK_CHANGES[check]
+            if delayed is None or day < delayed:
+                check -= timedelta(days=2)
         return (check - timedelta(days=3)).isoformat()
     if rule.cadence in {"weekly", "cftc_sugar"}:
         publication = day - timedelta(days=(day.weekday() - rule.publish_weekday) % 7)
