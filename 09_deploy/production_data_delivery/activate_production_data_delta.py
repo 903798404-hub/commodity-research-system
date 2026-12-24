@@ -1253,8 +1253,11 @@ def _worker(policy: dict[str, object], candidate: Path, *, materialization: Path
         index = command.index("--entrypoint")
         command[index:index] = ["--mount", f"type=bind,src={materialization},dst=/materialized"]
         command.append("--materialize")
+    # Positions replays historical source files for both the approved baseline
+    # and the candidate, even when just one new report date is appended.
+    timeout = 1200 if policy["domain"] == "commodity_positions" else 300
     try:
-        completed = subprocess.run(command, capture_output=True, timeout=300, check=False)
+        completed = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
         require(completed.returncode == 0, "semantic validation worker failed")
         result = strict_json_bytes(completed.stdout)
         require(result.get("schema_version") == "production-data-delta-worker/1"

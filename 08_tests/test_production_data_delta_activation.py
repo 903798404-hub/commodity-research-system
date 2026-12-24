@@ -171,12 +171,16 @@ def test_delta_contract_is_closed_and_rejects_preview_origin_path_escape_and_bas
         module.validate_delta_document(extra_payload)
 
 
-def test_worker_is_exact_image_networkless_readonly_and_never_runs_provider_or_host_shell(monkeypatch, tmp_path: Path):
+@pytest.mark.parametrize(("domain", "timeout"), [("soybean_crop_progress", 300), ("commodity_positions", 1200)])
+@pytest.mark.parametrize("expired", [False, True])
+def test_worker_is_exact_image_networkless_readonly_and_never_runs_provider_or_host_shell(
+    monkeypatch, tmp_path: Path, domain, timeout, expired,
+):
     module = load_module()
     candidate = tmp_path / "candidate"
     candidate.mkdir()
     policy = {
-        "domain": "soybean_crop_progress",
+        "domain": domain,
         "allocation_root": str(tmp_path / "allocation"),
         "validation_image": {"image_id": IMAGE, "commit": COMMIT, "tree": TREE},
         "approved_producer": {"commit": COMMIT, "tree": TREE, "origin": ORIGIN},
@@ -188,13 +192,20 @@ def test_worker_is_exact_image_networkless_readonly_and_never_runs_provider_or_h
     def fake_run(command, **_kwargs):
         calls.append(list(command))
         if command[:3] == ["docker", "run", "--rm"]:
-            body = {"schema_version": "production-data-delta-worker/1", "status": "PASS", "domain": "soybean_crop_progress", "observations": {}}
+            assert _kwargs["timeout"] == timeout
+            if expired:
+                raise subprocess.TimeoutExpired(command, timeout)
+            body = {"schema_version": "production-data-delta-worker/1", "status": "PASS", "domain": domain, "observations": {}}
             return subprocess.CompletedProcess(command, 0, module.canonical_json_bytes(body), b"")
         return subprocess.CompletedProcess(command, 0, b"", b"")
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
     monkeypatch.setattr(module.subprocess, "check_output", lambda command, **_kwargs: b"")
-    assert module._worker(policy, candidate)["status"] == "PASS"
+    if expired:
+        with pytest.raises(subprocess.TimeoutExpired):
+            module._worker(policy, candidate)
+    else:
+        assert module._worker(policy, candidate)["status"] == "PASS"
     worker = calls[0]
     assert "--network" in worker and worker[worker.index("--network") + 1] == "none"
     assert "--read-only" in worker and "--pull" in worker and worker[worker.index("--pull") + 1] == "never"
@@ -207,7 +218,7 @@ def test_worker_is_exact_image_networkless_readonly_and_never_runs_provider_or_h
     assert worker[worker.index("--entrypoint") + 1] == "python"
     assert worker[worker.index(IMAGE) + 1:] == [
         "-B", "/opt/production-data-delivery/activate_production_data_delta.py", "_worker",
-        "--domain", "soybean_crop_progress", "--expected-commit", COMMIT, "--expected-tree", TREE,
+        "--domain", domain, "--expected-commit", COMMIT, "--expected-tree", TREE,
     ]
     assert calls[-1][:4] == ["docker", "rm", "-f", worker[worker.index("--name") + 1]]
 
