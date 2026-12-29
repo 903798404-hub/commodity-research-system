@@ -9,8 +9,6 @@ HISTORY_LINE_WIDTH = 2.0
 HISTORY_OPACITY = 0.55
 MEAN_COLOR = "#667085"
 GRID_COLOR = "#E1E5E9"
-# Latest, previous, one week ago, one month ago.
-TERM_CURVE_COLORS = ("#DB501C", "#808080", "#2878C7", "#50872D")
 
 # International spread's Streamlit colorway, anchored to calendar years.
 PALETTE_ANCHOR_YEAR = 2021

@@ -17,11 +17,13 @@ from agri_research_agent.application.sugar_spreads import (
     contract_month, latest_pair, load_quotes, resolve_preview_release, resolve_server_quotes, spread_history,
 )
 from agri_research_agent.shared.chart_style import (
-    CURRENT_LINE_WIDTH, CURRENT_YEAR_COLOR, GRID_COLOR, HISTORY_LINE_WIDTH, TERM_CURVE_COLORS,
+    CURRENT_LINE_WIDTH, CURRENT_YEAR_COLOR, GRID_COLOR, HISTORY_LINE_WIDTH,
     historical_year_color,
 )
 
 
+# The four CNF-style observation dates are specific to the raw sugar curve.
+_RAW_TERM_COLORS = ("#DB501C", "#808080", "#2878C7", "#50872D")
 RAW_VIEW = "纽约原糖月差"
 PREMIUM_VIEW = "伦敦白糖升水"
 DOMESTIC_VIEW = "郑糖月差"
@@ -116,7 +118,7 @@ def _raw_term_figure(quotes: list[SugarQuote]) -> tuple[go.Figure | None, list[s
         missing = [key[-4:] for key, value in zip(contracts, values) if value is None]
         if missing:
             notes.append(f"{day} 的 {'、'.join(missing)} 合约无报价")
-        color = TERM_CURVE_COLORS[index]
+        color = _RAW_TERM_COLORS[index]
         figure.add_scatter(
             x=contracts, y=values, name=f"{label}（{day}）", legendrank=index,
             mode="lines+markers", connectgaps=False,
@@ -135,7 +137,7 @@ def _raw_term_figure(quotes: list[SugarQuote]) -> tuple[go.Figure | None, list[s
         anchor = max(trace.y[i] for trace in figure.data
                      if trace.y[i] is not None and trace.y[i] <= value + clearance)
         figure.add_annotation(x=key, y=anchor, text=f"<b>{value:.2f}</b>", showarrow=False,
-                              yshift=21, font=dict(color=TERM_CURVE_COLORS[0], size=15),
+                              yshift=21, font=dict(color=_RAW_TERM_COLORS[0], size=15),
                               bgcolor="rgba(255,255,255,0.90)", borderpad=1)
     figure.update_layout(
         template="plotly_white", height=480, hovermode="x unified", showlegend=True,
