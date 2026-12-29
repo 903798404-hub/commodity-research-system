@@ -133,7 +133,7 @@ class Reader:
                 return Observation(None)
             premium = identity == "sugar_white_premium"
             pairs = PREMIUM_PAIRS if premium else RAW_PAIRS
-            bases = ("settlement", "close") if premium or "foreign" in official else ("close", "settlement")
+            bases = ("settlement", "close") if premium else ("close", "settlement")
             for basis in bases:
                 dates = {}
                 for label, months in pairs.items():

@@ -20,6 +20,9 @@ from agri_research_agent.application.sugar_spreads import (
 )
 
 
+from agri_research_agent.application.sugar_yahoo import MAX_BYTES, PROVIDER, contracts, parse_chart, yahoo_url
+
+
 LOOKBACK = 10
 MAX_REPORT_BYTES = 2 * 1024**2
 EMPTY_POINTER = b'{"schema_version":"sugar-spread-quotes/1","markets":{}}\n'
@@ -68,6 +71,10 @@ def candidate_result(baseline: bytes, old: dict, verified: dict, receipts: list)
                               (q.provider, q.price_type) == (("郑商所", "close") if market == "domestic"
                                                              else ("Czapp", "settlement"))), default=None)
         changes[market] = len(merged) - len(old[market])
+        if market == "foreign":
+            raw_days = [q.trade_date for q in merged if q.provider == PROVIDER and q.price_type == "close"]
+            if raw_days:
+                latest["raw_close"] = max(raw_days).isoformat()
         if changes[market] or (verified[market] and market not in markets):
             raw = compress(serialize_quotes(merged), compresslevel=6, mtime=0)
             markets[market] = sha256(raw).hexdigest()
@@ -135,16 +142,66 @@ def validate(baseline: Path, target: Path, as_of: datetime) -> dict:
     return result
 
 
+def yahoo_candidate(baseline: Path, target: Path, as_of: datetime, bundle: Path, *, replay: bool) -> dict:
+    pointer, old = read_baseline(baseline, as_of)
+    reports = json.loads(regular_bytes(bundle, 1024**2))
+    expected = contracts(as_of)
+    if reports.keys() != expected.keys():
+        raise ValueError("Incomplete Yahoo contracts")
+    received, receipts, files, days = [], [], {}, set()
+    for symbol in expected:
+        raw = reports[symbol].encode("utf-8")
+        if len(raw) > MAX_BYTES:
+            raise ValueError("Oversized Yahoo chart")
+        batch = parse_chart(raw, symbol, as_of)
+        days.add(batch[-1].trade_date)
+        received.extend(batch)
+        name = symbol + ".json"
+        files["raw/" + name] = raw
+        receipts.append(dict(market="foreign", status="verified", date=str(batch[-1].trade_date),
+                             file=name, url=yahoo_url(symbol), rows=len(batch), sha256=sha256(raw).hexdigest()))
+    prior = {(q.trade_date, q.contract): q for q in old["foreign"]
+             if q.provider == PROVIDER and q.price_type == "close"}
+    if len(days) != 1 or (prior and max(days) < max(day for day, _ in prior)):
+        raise ValueError("Mismatch or regression in Yahoo dates")
+    # Historical Yahoo bars can supersede a provisional last close. Retain the old immutable snapshot.
+    revisions = [q for q in received if (q.trade_date, q.contract) in prior
+                 and prior[q.trade_date, q.contract].price != q.price]
+    replaced = {prior[q.trade_date, q.contract] for q in revisions}
+    old["foreign"] = [q for q in old["foreign"] if q not in replaced]
+    result, snapshots = candidate_result(pointer, old, {"foreign": received, "domestic": []}, receipts)
+    result["revised"] = len(replaced)
+    files.update({"snapshots/" + name: raw for name, raw in snapshots.items()})
+    files["result.json"] = json_bytes(result)
+    if replay:
+        if {p.relative_to(target).as_posix() for p in target.rglob("*")} != {"raw", "snapshots", *files}:
+            raise ValueError("Unexpected Yahoo inventory")
+        for name, raw in files.items():
+            if regular_bytes(target / name, len(raw)) != raw:
+                raise ValueError("Yahoo replay differs")
+    else:
+        target.mkdir()
+        (target / "raw").mkdir()
+        (target / "snapshots").mkdir()
+        for name, raw in files.items():
+            (target / name).write_bytes(raw)
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("collect", "validate"))
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--as-of", type=datetime.fromisoformat, required=True)
+    parser.add_argument("--yahoo", type=Path)
     args = parser.parse_args()
     if args.as_of.utcoffset() is None:
         parser.error("An explicit as-of timezone is required")
-    result = (collect if args.mode == "collect" else validate)(args.baseline, args.candidate, args.as_of)
+    if args.yahoo:
+        result = yahoo_candidate(args.baseline, args.candidate, args.as_of, args.yahoo, replay=args.mode == "validate")
+    else:
+        result = (collect if args.mode == "collect" else validate)(args.baseline, args.candidate, args.as_of)
     print(json.dumps(result, ensure_ascii=True))
     return 0
 

@@ -13,11 +13,12 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from agri_research_agent.application.sugar_spreads import (
-    DATA_PATH, DOMESTIC_CURVE_PATH, PREMIUM_PAIRS, RAW_PAIRS, SugarQuote, SugarSpread,
+    DATA_PATH, DOMESTIC_CURVE_PATH, MONTHS, PREMIUM_PAIRS, RAW_PAIRS, SugarQuote, SugarSpread,
     contract_month, latest_pair, load_quotes, resolve_preview_release, resolve_server_quotes, spread_history,
 )
 from agri_research_agent.shared.chart_style import (
-    CURRENT_LINE_WIDTH, CURRENT_YEAR_COLOR, GRID_COLOR, HISTORY_LINE_WIDTH, historical_year_color,
+    CURRENT_LINE_WIDTH, CURRENT_YEAR_COLOR, GRID_COLOR, HISTORY_LINE_WIDTH, TERM_CURVE_COLORS,
+    historical_year_color,
 )
 
 
@@ -61,6 +62,114 @@ def _plot_history(points: list[SugarSpread], active_year: int, unit: str) -> go.
     fig.update_xaxes(title="相对近腿交割月月初（天）", gridcolor=GRID_COLOR)
     fig.update_yaxes(title=unit, gridcolor=GRID_COLOR)
     return fig
+
+
+def _raw_term_figure(quotes: list[SugarQuote]) -> tuple[go.Figure | None, list[str]]:
+    """Compare exact SB contracts for the selected price basis, using one provider."""
+    latest = max(q.trade_date for q in quotes)
+    providers: dict[str, list[SugarQuote]] = {}
+    for quote in quotes:
+        if quote.trade_date == latest:
+            providers.setdefault(quote.provider, []).append(quote)
+    current = max(providers.values(), key=len)
+    if len(current) < 2:
+        return None, [f"{latest} 同一来源的纽约原糖报价不足两个合约，暂不绘制期限结构。"]
+    source = current[0]
+    prices: dict[date, dict[str, float]] = {}
+    for quote in quotes:
+        if quote.provider == source.provider and quote.price_type == source.price_type:
+            prices.setdefault(quote.trade_date, {})[quote.contract] = float(quote.price)
+
+    previous = latest - timedelta(days=1)
+    while previous.weekday() >= 5:
+        previous -= timedelta(days=1)
+    targets = [
+        ("最新", latest, "solid"),
+        ("前一日", previous, "dash"),
+        ("上周同期", latest - timedelta(days=7), "dot"),
+        ("上月同期", (pd.Timestamp(latest) - pd.DateOffset(months=1)).date(), "dashdot"),
+    ]
+    notes = [f"{source.provider} · {PRICE_LABELS[source.price_type]}"]
+    curves = []
+    for index, (label, target, dash) in enumerate(targets):
+        # Keep the previous observation strictly inside the most recent week.
+        start = latest - timedelta(days=6) if index == 1 else target - timedelta(days=6)
+        actual = max((day for day in prices if start <= day <= target), default=None)
+        if actual is None:
+            notes.append(f"{label}（{target}）缺少同期报价")
+            continue
+        if actual != target:
+            notes.append(f"{label}目标日 {target} 无报价，采用 {actual}")
+        curves.append((index, label, actual, dash))
+
+    # Anchor all comparisons to the latest front month. Missing tenors still occupy a slot.
+    first = min(prices[latest])
+    front_year = contract_month(first).year
+    contracts = [f"SB{year}{month:02d}"
+                 for year in (front_year, front_year + 1)
+                 for month in MONTHS["SB"] if first <= f"SB{year}{month:02d}"][:4]
+    if sum(key in prices[latest] for key in contracts) < 2:
+        return None, [f"{latest} 纽约原糖近四个交割月的报价不足两个合约，暂不绘制期限结构。"]
+    figure = go.Figure()
+    for index, label, day, dash in reversed(curves):
+        values = [prices[day].get(key) for key in contracts]
+        missing = [key[-4:] for key, value in zip(contracts, values) if value is None]
+        if missing:
+            notes.append(f"{day} 的 {'、'.join(missing)} 合约无报价")
+        color = TERM_CURVE_COLORS[index]
+        figure.add_scatter(
+            x=contracts, y=values, name=f"{label}（{day}）", legendrank=index,
+            mode="lines+markers", connectgaps=False,
+            line=dict(color=color, width=HISTORY_LINE_WIDTH if index else CURRENT_LINE_WIDTH, dash=dash),
+            marker=dict(size=8 if index else 12, color="white" if index else color,
+                        line=dict(width=2, color=color)),
+            hovertemplate=f"{label} {day} · %{{y:.2f}} 美分/磅<extra></extra>",
+        )
+    plotted = [v for trace in figure.data for v in trace.y if v is not None]
+    clearance = (max(plotted) - min(plotted)) * 0.13
+    for i, key in enumerate(contracts):
+        value = prices[latest].get(key)
+        if value is None:
+            continue
+        # Lift labels clear of nearby comparison markers.
+        anchor = max(trace.y[i] for trace in figure.data
+                     if trace.y[i] is not None and trace.y[i] <= value + clearance)
+        figure.add_annotation(x=key, y=anchor, text=f"<b>{value:.2f}</b>", showarrow=False,
+                              yshift=21, font=dict(color=TERM_CURVE_COLORS[0], size=15),
+                              bgcolor="rgba(255,255,255,0.90)", borderpad=1)
+    figure.update_layout(
+        template="plotly_white", height=480, hovermode="x unified", showlegend=True,
+        title=dict(text=f"<b>纽约原糖期限结构　{latest}</b>", x=0.5, xanchor="center", y=0.985, font=dict(size=22)),
+        margin=dict(l=72, r=32, t=102, b=58), font=dict(size=14, family="Arial, Microsoft YaHei, sans-serif"),
+        legend=dict(orientation="h", x=0.5, xanchor="center", y=1.03, yanchor="bottom",
+                    entrywidth=174),
+    )
+    figure.update_xaxes(type="category", categoryorder="array", categoryarray=contracts,
+                        tickvals=contracts, ticktext=[key[-4:] + "月" for key in contracts],
+                        title="交割年月", showgrid=False, showline=True, linecolor=GRID_COLOR)
+    figure.update_yaxes(title="价格（美分/磅）", gridcolor=GRID_COLOR, tickformat=".2f")
+    return figure, notes
+
+
+def _render_raw_term_structure(quotes: list[SugarQuote], latest: date, today: date) -> None:
+    age = (today - latest).days
+    if age > 4:
+        st.warning(f"纽约原糖行情截至 {latest}，距今已 {age} 天。各期对比均以该日为准。")
+    figure, notes = _raw_term_figure(quotes)
+    if figure is None:
+        st.info(notes[0])
+        return
+    with st.container(key="sugar_raw_term"):
+        st.html("""<style>
+        .st-key-sugar_raw_term { overflow-x: auto; }
+        [data-testid="stMain"] .st-key-sugar_raw_term
+        [data-testid="stElementContainer"]:has([data-testid="stPlotlyChart"]) {
+            min-width: 980px;
+            max-width: 100% !important;
+        }
+        </style>""")
+        st.plotly_chart(figure, width="stretch", theme=None, key="sugar_raw_curve")
+        st.caption("　".join(notes))
 
 
 def _render_term_structure(quotes: list[SugarQuote], title: str, unit: str, key: str) -> bool:
@@ -145,7 +254,7 @@ def render_sugar_spreads_page(project_root: Path, render_domestic: Callable[[Pat
         return
 
     available = {}
-    preferred = ("settlement", "close") if premium or "foreign" in official else ("close", "settlement")
+    preferred = ("settlement", "close") if premium else ("close", "settlement")
     for basis in preferred:
         histories = {label: spread_history(quotes, *months, premium=premium, price_type=basis)
                      for label, months in pairs.items()}
@@ -161,8 +270,10 @@ def render_sugar_spreads_page(project_root: Path, render_domestic: Callable[[Pat
     relevant = [quote for quote in quotes if quote.price_type == basis
                 and (premium or quote.contract.startswith("SB"))]
     reference_date = max(quote.trade_date for quote in relevant)
-    if premium or not _render_term_structure(relevant, "纽约原糖期限曲线", unit, "sugar_raw_curve"):
+    if premium:
         st.caption(f"{PRICE_LABELS[basis]} · 最新行情 {reference_date:%Y-%m-%d}")
+    else:
+        _render_raw_term_structure(relevant, reference_date, today)
 
     metrics = {label: latest_pair(points, reference_date) for label, points in histories.items()}
     for column, (label, point) in zip(st.columns(len(metrics)), metrics.items()):

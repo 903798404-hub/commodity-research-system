@@ -124,3 +124,60 @@ def test_workers_have_separate_network_and_write_boundaries(tmp_path):
     assert f"type=bind,src={baseline},dst=/baseline,readonly" in collect and "--read-only" in collect
     assert f"type=bind,src={output},dst=/output,readonly" in verify and "--read-only" in verify
     assert collect[collect.index("--pull") + 1] == verify[verify.index("--pull") + 1] == "never"
+
+
+def yahoo_bundle(day=24, close=17.09):
+    from agri_research_agent.application.sugar_yahoo import contracts
+
+    stamp = int(datetime(2026, 11, day, 18, tzinfo=timezone.utc).timestamp())
+    result = {}
+    for symbol in contracts(NOW):
+        meta = dict(symbol=symbol, exchangeName="NYB", currency="USX", instrumentType="FUTURE",
+                    exchangeTimezoneName="America/New_York", dataGranularity="1d",
+                    regularMarketTime=stamp, regularMarketPrice=close)
+        bar = dict(open=[17], high=[18], low=[16], close=[close], volume=[500])
+        data = dict(meta=meta, timestamp=[stamp], indicators=dict(quote=[bar]))
+        result[symbol] = json.dumps(dict(chart=dict(error=None, result=[data])))
+    return result
+
+
+def test_yahoo_replay_preserves_settlements_and_recovers(tmp_path, adapters, monkeypatch):
+    collector, runner = load_tool("collect"), load_tool("run")
+    host = runner.load_host()
+    monkeypatch.setattr(host, "_protected", lambda path, **kwargs: host._no_links(path))
+    base = tmp_path / "processed/sugar_spreads"
+    base.mkdir(parents=True)
+    store = base / "official-releases"
+    seed = tmp_path / "seed"
+    initial = collector.collect(base, seed, NOW, fetcher=adapters.get)
+    assert runner.publish_candidate(host, store, seed, initial, runner.EMPTY_POINTER)
+    bundle = tmp_path / "bundle.json"
+    pointer = store / "current.json"
+
+    def prepare(name, reports):
+        bundle.write_text(json.dumps(reports))
+        return collector.yahoo_candidate(base, tmp_path / name, NOW, bundle, replay=False)
+
+    reports = yahoo_bundle()
+    assert list(reports) == ["SBH27.NYB", "SBK27.NYB", "SBN27.NYB", "SBV27.NYB", "SBH28.NYB"]
+    candidate = tmp_path / "first"
+    first = prepare("first", reports)
+    assert first["latest"]["raw_close"] == str(TRADE_DAY)
+    assert first["changes"] == {"foreign": 5, "domestic": 0}
+    assert first == collector.yahoo_candidate(base, candidate, NOW, bundle, replay=True)
+    assert runner.publish_candidate(host, store, candidate, first, pointer.read_bytes())
+    old = pointer.read_bytes()
+    assert prepare("second", reports)["status"] == "NO_CHANGE"
+    for invalid in ({}, yahoo_bundle(23), yahoo_bundle(25), yahoo_bundle(close=19),
+                    dict.fromkeys(reports, reports["SBH27.NYB"])):
+        with pytest.raises(ValueError):
+            prepare("invalid", invalid)
+    retry = prepare("retry", yahoo_bundle(close=17.12))
+    assert retry["revised"] == 5
+    assert pointer.read_bytes() == old
+    assert runner.publish_candidate(host, store, tmp_path / "retry", retry, old)
+    paths = resolve_server_quotes(tmp_path)
+    rows = load_quotes(paths["foreign"], as_of=NOW.date())
+    assert len(rows) == 9 and sum(q.price_type == "settlement" for q in rows) == 4
+    assert len(load_quotes(paths["domestic"], as_of=NOW.date())) == 2
+    assert prepare("again", yahoo_bundle(close=17.12))["status"] == "NO_CHANGE"

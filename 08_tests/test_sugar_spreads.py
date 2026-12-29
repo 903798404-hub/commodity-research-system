@@ -17,7 +17,7 @@ from openpyxl import Workbook
 from streamlit.testing.v1 import AppTest
 
 from agri_research_agent.application.sugar_spreads import (
-    DATA_PATH, DOMESTIC_CURVE_PATH, PREVIEW_FILES, PREVIEW_RELEASES, PREVIEW_ROOT,
+    DATA_PATH, DOMESTIC_CURVE_PATH, PREVIEW_FILES, PREVIEW_RELEASES, PREVIEW_ROOT, SugarQuote,
     load_quotes, resolve_preview_release, spread_history,
 )
 
@@ -104,6 +104,61 @@ def test_sugar_group_order_and_default_price_views(tmp_path, monkeypatch):
     app.run()
     assert not app.exception
     assert calls == [(ROOT, {"preview_mode": False})]
+
+
+def test_raw_term_aligns_exact_months_and_marks_holiday_fallback():
+    from sugar_spreads_page import _raw_term_figure
+
+    base = SugarQuote(date(2026, 12, 28), "SB202703", "settlement", Decimal("17.90"),
+                      "Czapp", "https://example.com/latest")
+    quotes = [base, replace(base, contract="SB202707", price=Decimal("17.01")),
+              replace(base, trade_date=date(2026, 12, 25), provider="Other"),
+              replace(base, trade_date=date(2026, 12, 25), price_type="close"),
+              replace(base, trade_date=date(2026, 12, 24), contract="SB202705"),
+              replace(base, trade_date=date(2026, 12, 21)),
+              replace(base, contract="SB202803"),
+              replace(base, trade_date=date(2026, 11, 27), contract="SB202710"),
+              replace(base, trade_date=date(2026, 11, 27), contract="SB202803")]
+    figure, notes = _raw_term_figure(quotes)
+    latest, previous, week, month = sorted(figure.data, key=lambda line: line.legendrank)
+    assert [line.name for line in (latest, previous, week, month)] == [
+        "最新（2026-12-28）", "前一日（2026-12-24）", "上周同期（2026-12-21）", "上月同期（2026-11-27）"]
+    assert latest.x == ("SB202703", "SB202705", "SB202707", "SB202710")
+    assert latest.y == (17.9, None, 17.01, None)
+    assert previous.y == (None, 17.9, None, None)
+    assert not any(line.connectgaps for line in figure.data)
+    assert [a.text for a in figure.layout.annotations] == ["<b>17.90</b>", "<b>17.01</b>"]
+    assert any("2026-12-25 无报价，采用 2026-12-24" in note for note in notes)
+    assert any("2026-11-28 无报价，采用 2026-11-27" in note for note in notes)
+    assert any("2705、2710" in note for note in notes)
+    assert all("2803" not in note for note in notes)
+    assert _raw_term_figure([base, replace(base, contract="SB202803")])[0] is None
+
+
+def test_raw_term_missing_periods_leap_month_and_stale_warning():
+    from sugar_spreads_page import _raw_term_figure
+
+    base = SugarQuote(date(2028, 3, 31), "SB202805", "close", Decimal("16.8"),
+                      "Test", "https://example.com/report")
+    quotes = [base, replace(base, contract="SB202807"), replace(base, trade_date=date(2028, 2, 29)),
+              replace(base, trade_date=date(2028, 3, 25), provider="Other")]
+    figure, notes = _raw_term_figure(quotes)
+    assert [line.name for line in figure.data] == ["上月同期（2028-02-29）", "最新（2028-03-31）"]
+    assert figure.data[-1].x == ("SB202805", "SB202807", "SB202810", "SB202903")
+    assert len([note for note in notes if "缺少同期报价" in note]) == 2
+    assert _raw_term_figure([base])[0] is None
+    app = AppTest.from_string("""
+from datetime import date
+import streamlit as st
+from sugar_spreads_page import _render_raw_term_structure
+_render_raw_term_structure(st.session_state.quotes, date(2028, 3, 31), date(2028, 4, 12))
+""", default_timeout=20)
+    app.session_state["quotes"] = quotes
+    app.run()
+    assert not app.exception
+    assert "截至 2028-03-31，距今已 12 天" in app.warning[0].value
+    assert len(app.get("plotly_chart")) == 1
+    assert "日收盘价" in app.caption[0].value
 
 
 def test_domestic_term_structure_uses_the_latest_complete_source_and_exact_delivery_months(tmp_path, monkeypatch):

@@ -54,22 +54,23 @@ def verify_config(host, path: Path) -> tuple[dict, Path]:
     return config, root
 
 
-def worker_command(config: dict, baseline: Path, output: Path, timestamp: str, name: str, *, validate: bool) -> list[str]:
+def worker_command(config: dict, baseline: Path, output: Path, timestamp: str, name: str, *, validate: bool, yahoo: bool = False) -> list[str]:
     mode = "validate" if validate else "collect"
     return ["docker", "run", "--rm", "--name", name, "--pull", "never",
-            "--network", "none" if validate else "bridge", "--read-only", "--user", "65532:65532",
+            "--network", "none" if validate or yahoo else "bridge", "--read-only", "--user", "65532:65532",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "512m",
             "--cpus", "1", "--pids-limit", "64",
             "--mount", f"type=bind,src={baseline},dst=/baseline,readonly",
             "--mount", f"type=bind,src={output},dst=/output" + (",readonly" if validate else ""),
             "--mount", f"type=bind,src={ROOT / '03_src'},dst=/source/03_src,readonly",
             "--mount", f"type=bind,src={Path(__file__).parent},dst=/source/09_deploy/sugar_spread_server,readonly",
+            *(["--mount", f"type=bind,src={output.parent / 'yahoo.json'},dst=/yahoo.json,readonly"] if yahoo else []),
             "--entrypoint", "python", config["image_id"], "-I", "-B", "/source/09_deploy/sugar_spread_server/collect.py",
-            mode, "--baseline", "/baseline", "--candidate", "/output/candidate", "--as-of", timestamp]
+            mode, "--baseline", "/baseline", "--candidate", "/output/candidate", "--as-of", timestamp, *(["--yahoo", "/yahoo.json"] if yahoo else [])]
 
 
-def worker(config: dict, baseline: Path, output: Path, timestamp: str, name: str, *, validate: bool) -> dict:
-    command = worker_command(config, baseline, output, timestamp, name, validate=validate)
+def worker(config: dict, baseline: Path, output: Path, timestamp: str, name: str, *, validate: bool, yahoo: bool = False) -> dict:
+    command = worker_command(config, baseline, output, timestamp, name, validate=validate, yahoo=yahoo)
     try:
         output_bytes = subprocess.check_output(command, timeout=90 if validate else 465)
     except subprocess.TimeoutExpired:
@@ -127,7 +128,7 @@ def publish_candidate(host, store: Path, target: Path, result: dict, old: bytes)
     return True
 
 
-def execute(host, config: dict, root: Path, work: Path, *, publish: bool) -> dict:
+def execute(host, config: dict, root: Path, work: Path, *, publish: bool, yahoo: bool = False) -> dict:
     if publish:
         verify_dashboard_mount(host, root)
     baseline = host._protected(root / "processed/sugar_spreads", exists=False)
@@ -142,8 +143,12 @@ def execute(host, config: dict, root: Path, work: Path, *, publish: bool) -> dic
     os.chown(output, 65532, 65532)
     timestamp = datetime.now(timezone.utc).isoformat()
     run_name = "sugar-spreads-" + work.name
-    collected = worker(config, input_path, output, timestamp, run_name + "-collect", validate=False)
-    verified = worker(config, input_path, output, timestamp, run_name + "-validate", validate=True)
+    if yahoo:
+        payload = sys.stdin.buffer.read(1024**2 + 1)
+        host.require(0 < len(payload) <= 1024**2, "Invalid Yahoo input size")
+        (work / "yahoo.json").write_bytes(payload)
+    collected = worker(config, input_path, output, timestamp, run_name + "-collect", validate=False, yahoo=yahoo)
+    verified = worker(config, input_path, output, timestamp, run_name + "-validate", validate=True, yahoo=yahoo)
     host.require(collected == verified and verified["baseline_sha256"] == host.sha256_file(work / "previous-current.json"),
                  "Sugar collector and offline validator disagree")
     changed = False
@@ -156,7 +161,7 @@ def execute(host, config: dict, root: Path, work: Path, *, publish: bool) -> dic
     return result
 
 
-def run(config_path: Path, *, publish: bool) -> dict:
+def run(config_path: Path, *, publish: bool, yahoo: bool = False) -> dict:
     if sys.platform != "linux" or os.geteuid() != 0 or not sys.flags.isolated or not sys.dont_write_bytecode:
         raise ValueError("Sugar scheduler requires protected Linux root Python -I -B")
     import fcntl
@@ -175,7 +180,7 @@ def run(config_path: Path, *, publish: bool) -> dict:
         work = WORK_ROOT / uuid4().hex
         work.mkdir(mode=0o700)
         try:
-            return execute(host, config, root, work, publish=publish)
+            return execute(host, config, root, work, publish=publish, yahoo=yahoo)
         except Exception as exc:
             host._atomic_json(work / "result.json", {"status": "FAILED", "error": type(exc).__name__,
                                                     "message": str(exc)[:500], "evidence": str(work)})
@@ -186,9 +191,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--publish", action="store_true")
+    parser.add_argument("--yahoo-stdin", action="store_true")
     args = parser.parse_args()
     try:
-        result = run(args.config, publish=args.publish)
+        result = run(args.config, publish=args.publish, yahoo=args.yahoo_stdin)
     except Exception as exc:
         print(json.dumps({"status": "FAILED", "error": type(exc).__name__, "message": str(exc)[:500]},
                          ensure_ascii=True), file=sys.stderr)
